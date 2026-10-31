@@ -10,14 +10,14 @@ import {
   Pagination,
   RowChevron,
 } from "@/components/ui/primitives";
-import { SeverityBadge } from "@/components/badges";
+import { SeverityBadge, TriageBadge } from "@/components/badges";
 import { CopyId, TechValue } from "@/components/tech";
-import { useCandidates } from "@/lib/api/queries";
+import { useCandidates, useInvestigationJobs } from "@/lib/api/queries";
 import { emptyCandidatesHint } from "@/lib/hints";
 import { useTenant } from "@/lib/providers";
 import { humanize, technicalLine } from "@/lib/errors";
 import { componentLabel, severityTone, TONE_CLASS } from "@/lib/domain";
-import type { CandidateEvent, PageParams } from "@/lib/api/types";
+import type { CandidateEvent, InvestigationJob, PageParams } from "@/lib/api/types";
 
 export function CandidateList({
   page,
@@ -34,6 +34,14 @@ export function CandidateList({
 }) {
   const q = useCandidates(filters, page);
   const { tenant } = useTenant();
+  // Auto triage submits a job as soon as a candidate lands, so the row can say
+  // "系统正在调查 / 已出报告" without the operator clicking anything. Without
+  // this the console looks idle right after a fault injection — which is
+  // exactly the "没检测到" impression this fixes.
+  const jobs = useInvestigationJobs({ limit: 100, offset: 0 });
+  const byCandidate = new Map<string, InvestigationJob>();
+  // Jobs come oldest-first from the backend, so the last write wins = the newest.
+  for (const j of jobs.data?.items ?? []) byCandidate.set(j.candidate_id, j);
 
   return (
     <Panel
@@ -82,7 +90,12 @@ export function CandidateList({
                         </span>
                         <TechValue value={c.component_ref} label="部件标识" />
                       </span>
-                      <SeverityBadge severity={c.severity_hint} />
+                      <span className="flex shrink-0 items-center gap-1.5">
+                        <TriageBadge
+                          status={byCandidate.get(c.candidate_id)?.status}
+                        />
+                        <SeverityBadge severity={c.severity_hint} />
+                      </span>
                     </span>
                     <span className="text-ink-faint flex items-center justify-between gap-2 text-[11px]">
                       <span className="flex min-w-0 items-baseline gap-1.5">

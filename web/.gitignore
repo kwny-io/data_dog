@@ -1,6 +1,9 @@
 /node_modules
 /.next
 /.next-preview
+# 预览服务器（.claude/launch.json 的 web-preview-3001）用独立构建目录，
+# 免得它和开发服务器的 .next 互相覆盖
+/.next-preview2
 /out
 /build
 .env.local

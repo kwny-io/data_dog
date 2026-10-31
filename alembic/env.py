@@ -11,6 +11,7 @@
 from __future__ import annotations
 
 # 让 alembic 能看到 src/ 布局下的包
+import logging
 import os
 import sys
 from logging.config import fileConfig
@@ -26,7 +27,16 @@ from data_dog.storage.db import Base, database_url  # noqa: E402
 
 config = context.config
 
-if config.config_file_name is not None:
+# `fileConfig()` 会**替换根 logger 的全部 handler**（`alembic.ini` 那套
+# `%(levelname)-5.5s [%(name)s] %(message)s`）。服务启动时 `setup_logging()` 先跑、
+# 紧接着 `upgrade_head()` 在 lifespan 里执行——迁移一跑完，整个进程的日志格式就从
+# JSON 掉回 alembic 那一行文本，`extra={"error": ...}` 里的业务字段**全部丢失**。
+#
+# 实测代价：2026-11-01 自动分诊与 worker 各报了一次失败，日志只剩
+# `WARNI [data_dog.service.auto_triage] 自动分诊提交失败`——原因（error 字段）被
+# 吞掉了，等于把现场唯一线索销毁。故：**宿主进程已配置过日志（根 logger 有
+# handler）就不许覆盖**。alembic CLI 直接跑时根 logger 是空的，仍按 ini 配置。
+if config.config_file_name is not None and not logging.getLogger().handlers:
     fileConfig(config.config_file_name)
 
 # autogenerate 的比对基准

@@ -115,6 +115,15 @@ investigation_queue_depth = Gauge(
     registry=registry,
 )
 
+# 自动分诊（候选落库后自动发起调查）的每轮结果
+# result ∈ {submitted, throttled, skipped, failed}；scan_ended 是轮次结束原因的计数
+auto_triage_total = Counter(
+    "data_dog_auto_triage_total",
+    "自动分诊处理结果（按分类）",
+    labelnames=("result",),
+    registry=registry,
+)
+
 # `/metrics` 自身采集失败的次数（按段落）。
 # 为什么必须有：2026-10-25 实测，库缺表时 `/metrics` 直接 **500** ——
 # 监控恰好在最需要它的时候全黑，而调用方只会看到“抓取失败”，不知道是库坏了还是

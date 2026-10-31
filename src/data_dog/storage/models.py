@@ -102,10 +102,25 @@ class CandidateRow(Base):
     evidence_refs: Mapped[list[str]] = mapped_column(JsonType, default=list)
     detector_provenance: Mapped[str] = mapped_column(String(160), default="")
     created_at: Mapped[float] = mapped_column(Float, index=True, default=_now)
+    # 「这条候选最近一次被观测到有问题」的时间——**每次 upsert 都刷新**，与
+    # `created_at`（首次写入，保留策略的判据，绝不覆盖）分工不同。
+    #
+    # 为什么非有它不可（2026-11-01 实测算出来的复发点）
+    # ----------------------------------------------
+    # candidate_id 是 hash(设备|部件|信号#seq)，而 seq 活在**进程内/共享状态**里。
+    # 仿真（或任何重启过的采集侧）重启后 seq 从 1 重来，同一部件的同类故障算出
+    # **完全相同的 candidate_id**，于是 upsert 并进几个小时前那一行。
+    # 只用 `created_at` 判断"新旧"的话：
+    #   · 自动分诊按 `created_at >= now-900s` 过滤 → 判定为历史候选 → **不查**；
+    #   · 候选列表按 `created_at desc` 排序 → 那行沉到后面几页。
+    # 两者叠加，就是用户实报的"注入故障了但调查台没检测到"——修完自动分诊后
+    # 它会**原样复发**，所以这一列是修复的一部分，不是锦上添花。
+    updated_at: Mapped[float] = mapped_column(Float, index=True, default=_now)
 
     __table_args__ = (
         Index("ix_cand_dev_comp", "device_sn", "component_ref"),
-        # 控制台/保留清理的常用路径：tenant 过滤 + created_at 排序（列尾带上 tiebreaker）
+        # 控制台/自动分诊的常用路径：tenant 过滤 + updated_at 排序（列尾带上 tiebreaker）
+        Index("ix_cand_tenant_updated", "tenant_id", "updated_at", "candidate_id"),
         Index("ix_cand_tenant_created", "tenant_id", "created_at", "candidate_id"),
     )
 

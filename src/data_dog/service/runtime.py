@@ -318,6 +318,55 @@ def _stop_escalation() -> None:
         return
     sweeper.stop()
     _set_escalation(None)
+
+
+_auto_triage_lock = threading.Lock()
+_auto_triage: Any = None
+
+
+def _get_auto_triage():
+    with _auto_triage_lock:
+        return _auto_triage
+
+
+def _set_auto_triage(sweeper) -> None:
+    global _auto_triage
+    with _auto_triage_lock:
+        _auto_triage = sweeper
+
+
+def _start_auto_triage_if_enabled() -> None:
+    """起自动分诊 sweeper（`DD_AUTO_TRIAGE`，**默认开**）。
+
+    为什么要它：候选落库后没有任何代码自动发起调查，调查台和告警页因此永远等不到
+    自动结果——注入故障后"检测不到"就是这个断链，见 `service/auto_triage.py`。
+
+    依赖异步 worker 池：同步模式下没有 job 可提交（`submit_for` 会返回 None，本轮
+    什么也不做）。故只在 `investigate_async()` 为真时才起，避免空转线程。
+    """
+    if not settings.auto_triage_enabled() or not settings.investigate_async():
+        return
+    from .auto_triage import AutoTriageSweeper
+
+    sweeper = AutoTriageSweeper()
+    sweeper.start()
+    _set_auto_triage(sweeper)
+    _log.info("自动分诊 sweeper 已启动", extra={
+        "interval_s": settings.auto_triage_interval_s(),
+        "max_age_s": settings.auto_triage_max_age_s(),
+        "recheck_after_s": settings.auto_triage_recheck_after_s(),
+        "batch": settings.auto_triage_batch(),
+        "min_severity": settings.auto_triage_min_severity()})
+
+
+def _stop_auto_triage() -> None:
+    sweeper = _get_auto_triage()
+    if sweeper is None:
+        return
+    sweeper.stop()
+    _set_auto_triage(None)
+
+
 def _run_investigation_job(tenant_id: str, candidate_id: str,
                            should_cancel) -> dict[str, Any]:
     """worker 的执行回调：跑一次调查，返回 job 终态结果（不抛异常给 worker）。

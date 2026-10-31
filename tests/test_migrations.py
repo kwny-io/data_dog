@@ -86,9 +86,13 @@ def _seed_baseline(db_path, monkeypatch):
     monkeypatch.setenv("DD_DATABASE_URL", _url(db_path))
     _upgrade(_url(db_path), _BASELINE)
     con = sqlite3.connect(db_path)
-    con.execute("INSERT INTO candidates VALUES "
-                "('cand_x','SN1','leg.hip','temp','critical','','','0',"
-                "'[]',1.0,'[]','[]','d@1',1.0)")
+    con.execute(
+        "INSERT INTO candidates (candidate_id, device_sn, component_ref, signal,"
+        " severity_hint, window_start, window_end, sample_count, rule_matches,"
+        " anomaly_score, evidence, evidence_refs, detector_provenance, created_at)"
+        " VALUES "
+        "('cand_x','SN1','leg.hip','temp','critical','','','0',"
+        "'[]',1.0,'[]','[]','d@1',1.0)")
     con.execute("INSERT INTO reports VALUES "
                 "('inv_x','confirmed','high',0.9,'e','s','[]','[]','[]','[]',"
                 "NULL,'{}',1.0)")
@@ -130,9 +134,15 @@ def test_composite_pk_allows_same_id_across_tenants(db_path, monkeypatch):
 
     con = sqlite3.connect(db_path)
     # baseline 行已回填为 demo；再插一条 t2 的同名 candidate_id
-    con.execute("INSERT INTO candidates VALUES "
-                "('t2','cand_x','SN2','leg.hip','temp','info','','','0',"
-                "'[]',0.0,'[]','[]','d@2',2.0)")
+    # 显式列名而不是位置式：这张表还会加列，位置式 INSERT 每加一列就错位一次
+    # （2026-11-01 加 updated_at 时就是这样碎掉的）。
+    con.execute(
+        "INSERT INTO candidates (tenant_id, candidate_id, device_sn, component_ref,"
+        " signal, severity_hint, window_start, window_end, sample_count,"
+        " rule_matches, anomaly_score, evidence, evidence_refs,"
+        " detector_provenance, created_at, updated_at) VALUES "
+        "('t2','cand_x','SN2','leg.hip','temp','info','','','0',"
+        "'[]',0.0,'[]','[]','d@2',2.0,2.0)")
     con.commit()
     rows = con.execute(
         "SELECT tenant_id, candidate_id FROM candidates ORDER BY tenant_id"
@@ -189,9 +199,13 @@ def test_downgrade_fails_closed_on_tenant_collision(db_path, monkeypatch):
     _upgrade(_url(db_path), _HEAD)
     con = sqlite3.connect(db_path)
     for t in ("demo", "t2"):
-        con.execute("INSERT INTO candidates VALUES "
-                    f"('{t}','cand_x','SN','leg.hip','temp','info','','','0',"
-                    "'[]',0.0,'[]','[]','d',1.0)")
+        con.execute(
+            "INSERT INTO candidates (tenant_id, candidate_id, device_sn,"
+            " component_ref, signal, severity_hint, window_start, window_end,"
+            " sample_count, rule_matches, anomaly_score, evidence, evidence_refs,"
+            " detector_provenance, created_at, updated_at) VALUES "
+            f"('{t}','cand_x','SN','leg.hip','temp','info','','','0',"
+            "'[]',0.0,'[]','[]','d',1.0,1.0)")
     con.commit()
     con.close()
 
@@ -231,6 +245,37 @@ def test_cli_current_and_unknown(db_path, monkeypatch, capsys):
     assert capsys.readouterr().out.strip() == _head_revision()
     # 未知子命令 → 退出码 2（非 0，脚本能据此判失败）
     assert migrations._main(["bogus"]) == 2
+
+
+def test_upgrade_does_not_clobber_host_logging(db_path, monkeypatch):
+    """迁移不得替换宿主进程已配置的日志 handler。
+
+    `alembic/env.py` 的 `fileConfig()` 会把**根 logger 的全部 handler** 换成
+    `alembic.ini` 那套 `%(levelname)-5.5s [%(name)s] %(message)s`。服务的
+    lifespan 是「先 `setup_logging()`，紧接着 `upgrade_head()`」——迁移一跑完，
+    整个进程的日志格式就从 JSON 掉回一行文本，`extra={"error": ...}` 里的业务
+    字段**全部丢失**。
+
+    2026-11-01 实测代价：自动分诊和 worker 各报一次失败，日志只剩
+    `WARNI [data_dog.service.auto_triage] 自动分诊提交失败`——失败原因（error
+    字段）被吞掉，现场唯一线索作废。
+
+    这里不比对格式字符串（那是实现细节），只守语义：**迁移前后根 handler 是同一个
+    对象**，即没被换过。
+    """
+    import logging
+
+    monkeypatch.setenv("DD_DATABASE_URL", _url(db_path))
+    root = logging.getLogger()
+    marker = logging.StreamHandler()          # 假装这是 setup_logging 挂的那个
+    saved = list(root.handlers)
+    root.handlers = [marker]
+    try:
+        _upgrade(_url(db_path), _HEAD)
+        assert root.handlers == [marker], (
+            "alembic 迁移把宿主进程的日志 handler 换掉了——启动后日志会丢 extra 字段")
+    finally:
+        root.handlers = saved
 
 
 def test_dockerfile_ships_migration_assets():

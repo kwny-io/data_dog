@@ -1033,6 +1033,81 @@ def investigate_queue_poll_ms() -> int:
     """worker 空转时查共享队列的间隔（毫秒）。"""
     return max(20, _get_int("DD_INVESTIGATE_QUEUE_POLL_MS", default=200))
 
+
+# ---------------------------------------------------------------- 自动分诊
+
+def auto_triage_enabled() -> bool:
+    """候选落库后是否**自动**发起 Agent 调查（默认 **True**）。
+
+    为什么默认开：此前候选只会落库，没有任何代码自动发起调查——注入故障后在调查台
+    什么都看不到，必须人工点「开始调查」才有报告和告警。那是"检测"没接上"分诊"，
+    不是缺功能，是断链。企业级交付里，"异常落库了但没人知道"等于没有监控。
+
+    代价如实说明：每条被分诊的候选都会花一次真 LLM。故下面三个限制必须一起看——
+    `auto_triage_max_age_s`（只处理新候选）、`auto_triage_batch`（每轮上限）、
+    `investigate_queue_max`（队列水位）。关掉它：`DD_AUTO_TRIAGE=0`。
+    """
+    return _get_bool("DD_AUTO_TRIAGE", default=True)
+
+
+def auto_triage_interval_s() -> float:
+    """自动分诊扫描间隔（秒，默认 20）。
+
+    不能太快：每轮扫到的候选都会触发一次真 LLM，间隔决定了成本上限与"注入故障到
+    出现报告"的延迟上限。默认 20s 是这两者的折中。
+    """
+    return max(2.0, _get_float("DD_AUTO_TRIAGE_INTERVAL_S", default=20.0))
+
+
+def auto_triage_max_age_s() -> float:
+    """只自动分诊**最近这么多秒内还观测到过**的候选（默认 900 = 15 分钟）。
+
+    判据是候选的 `updated_at`（每次 upsert 刷新），不是 `created_at`（首次写入）。
+    为什么：candidate_id 派生自 `设备|部件|信号#seq`，seq 随采集侧进程重启归零，
+    于是重启后的同类故障会并进旧行——只看 created_at 的话它永远算"历史候选"，
+    自动分诊不查、列表也沉到后面，用户看到的就是"注入了但没检测到"。
+
+    **这条是成本闸门，不是可有可无的过滤**：没有它，第一次打开开关就会把库里全部
+    历史候选（演示库里 16 条）一次性送进 LLM。而且历史候选的现场早已过去，补跑调查
+    除了烧钱没有价值。注入故障 → 候选被刷新 → 在窗口内 → 被分诊，这才是要的路径。
+    """
+    return max(0.0, _get_float("DD_AUTO_TRIAGE_MAX_AGE_S", default=900.0))
+
+
+def auto_triage_recheck_after_s() -> float:
+    """同一候选**重复发起**调查的最小间隔（默认 900 = 15 分钟）。
+
+    为什么需要它（而不是"有 job 就永久跳过"）：candidate_id 里的 seq 在采集侧进程
+    重启后会归零，同一部件的同类故障算出同一个 id、并进同一行。永久跳过 = 重启后
+    的同一故障永远查不到，演示里 reset 仿真再注入一次就复现"没检测到"。
+
+    为什么不是 0（每轮都重查）：故障持续几十分钟时，每轮扫描都会给同一行烧一次
+    LLM。15 分钟是"复发能被看见"与"不重复烧钱"之间的折中。
+
+    **为什么和 `auto_triage_max_age_s` 取同一个数**：一条候选的可分诊寿命就是
+    `max_age`；冷却若比它长，冷却期内复发的那次永远等不到下一次机会（行一旦超过
+    `max_age` 就再也不被扫到）。两个窗口对齐之后语义才对得齐：一次活跃期 = 最多
+    一次额外调查。
+
+    `DD_AUTO_TRIAGE_RECHECK_S=0` 可以关掉冷却（只适合离线演示）。
+    """
+    return max(0.0, _get_float("DD_AUTO_TRIAGE_RECHECK_S", default=900.0))
+
+
+def auto_triage_batch() -> int:
+    """单轮最多提交几条调查（默认 3）。防"一批遥测涌进来把额度刷穿"。"""
+    return max(1, _get_int("DD_AUTO_TRIAGE_BATCH", default=3))
+
+
+def auto_triage_min_severity() -> str:
+    """自动分诊的最低严重度（默认 `warning`；`info` 不自动调查）。
+
+    为什么门槛不放到 info：`COMM_FIELD_INCOMPLETE` 这类信息级候选是常态噪声，
+    每条都跑一次 LLM 既贵又会把真正的故障淹没在报告里。
+    """
+    raw = _get("DD_AUTO_TRIAGE_MIN_SEVERITY", default="warning").lower()
+    return raw if raw in {"info", "warning", "critical"} else "warning"
+
 def write_behind() -> bool:
     """是否把**业务落库**移出请求路径（write-behind 队列 + 后台写入线程）。
 

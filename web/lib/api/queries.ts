@@ -85,6 +85,10 @@ export function useCandidates(
     queryFn: ({ signal }) => api.listCandidates(filters, page, { signal }),
     placeholderData: (prev) => prev,
     ...READ_OPTS,
+    // 调查台是"看刚才出什么事了"的告警控制台，不是翻阅历史的地方。没有轮询时，
+    // 注入故障后新候选要等用户切页/刷新才出现——现场演示和值班时都像"没检测到"。
+    // 后端已默认新→旧排序，所以轮询到的新行就出现在顶部。
+    refetchInterval: 5_000,
   });
 }
 
@@ -126,6 +130,32 @@ export function useCandidateRefs(
     enabled: opts?.enabled === true && !!id,
     ...READ_OPTS,
     retry: false, // denied / not_found / invalid_input 是确定性的，重试没意义
+  });
+}
+
+/** The tenant's async investigation jobs, keyed by candidate.
+ *
+ * The backend now **auto-triages** new candidates (`DD_AUTO_TRIAGE`, on by
+ * default): a fault that lands in the DB gets investigated without anyone
+ * clicking. The console needs to know that, otherwise it looks like nothing
+ * happened and the operator either waits or starts a second investigation.
+ *
+ * Polls while any job is still running so the badge flips to 已出报告 on its
+ * own; stops polling once everything is terminal (no point burning requests).
+ */
+export function useInvestigationJobs(
+  page: PageParams,
+): UseQueryResult<import("./types").Page<import("./types").InvestigationJob>, unknown> {
+  return useQuery({
+    queryKey: ["investigation-jobs", page],
+    queryFn: ({ signal }) => api.listInvestigationJobs(page, { signal }),
+    placeholderData: (prev) => prev,
+    ...READ_OPTS,
+    refetchInterval: (q) => {
+      const items = q.state.data?.items ?? [];
+      const running = items.some((j) => j.status === "pending" || j.status === "running");
+      return running ? 2_000 : 15_000;
+    },
   });
 }
 

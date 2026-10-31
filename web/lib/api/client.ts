@@ -558,6 +558,21 @@ export const api = {
     }
   },
 
+  /** `GET /v1/investigations/jobs` — the tenant's async jobs, newest last.
+   *
+   * Used by the investigate console to show, per candidate, whether the backend
+   * already investigated it (auto triage) — so the operator is not left clicking
+   * "开始调查" on something the system already handled. */
+  listInvestigationJobs(
+    page?: PageParams,
+    opts?: { signal?: AbortSignal; status?: InvestigationJob["status"] },
+  ) {
+    return request<Page<InvestigationJob>>("/v1/investigations/jobs", {
+      query: { ...pageQuery(page), ...(opts?.status ? { status: opts.status } : {}) },
+      signal: opts?.signal,
+    }).then(requireArray);
+  },
+
   /** `GET /v1/investigations/jobs/{id}` — poll one async job. */
   getInvestigationJob(jobId: string, opts?: { signal?: AbortSignal }) {
     return request<{ ok: true; job: InvestigationJob }>(

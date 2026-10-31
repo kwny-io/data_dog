@@ -44,7 +44,8 @@ export default function InvestigatePage() {
       <header>
         <h1 className="text-lg font-semibold text-ink">调查台</h1>
         <p className="mt-1 text-sm text-ink-muted">
-          选候选 → 看证据 → 发起 Agent 调查 → 审阅轨迹与报告。调查为同步长任务（最长 90s，可取消）。
+          选候选 → 看证据 → 审阅 Agent 报告。新候选由系统自动发起调查（约 20s 内出报告），
+          也可手动补发；单个任务最长 90s，可取消。
         </p>
       </header>
 

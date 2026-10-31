@@ -9,6 +9,7 @@
 """
 from __future__ import annotations
 
+import time
 from collections.abc import Callable
 from dataclasses import asdict, is_dataclass
 from typing import Any
@@ -228,7 +229,12 @@ def _upsert_one_stmt(session: Session, model: Any, pk_kwargs: dict[str, Any],
 # ---------------------------------------------------------------- 候选
 
 def _candidate_values(d: dict[str, Any]) -> dict[str, Any]:
-    """候选行的**列值**（唯一来源：ORM 写入与 Core upsert 共用它，避免两处漂移）。"""
+    """候选行的**列值**（唯一来源：ORM 写入与 Core upsert 共用它，避免两处漂移）。
+
+    `updated_at` 每次都取当前时刻：它的语义是「这条候选最近一次被观测到有问题」。
+    重复投递/重启后重算出的同一 candidate_id 并进老行时，这一列往下走，
+    自动分诊与列表排序才看得见"它刚刚又犯了"——见 `models.CandidateRow.updated_at`。
+    """
     return {
         "device_sn": d.get("device_sn", ""),
         "component_ref": d.get("component_ref", ""),
@@ -243,6 +249,7 @@ def _candidate_values(d: dict[str, Any]) -> dict[str, Any]:
                      for e in d.get("evidence", [])],
         "evidence_refs": list(d.get("evidence_refs", [])),
         "detector_provenance": d.get("detector_provenance", ""),
+        "updated_at": time.time(),
     }
 
 
@@ -298,16 +305,101 @@ def list_candidates(session: Session, *, tenant_id: str,
                     device_sn: str | None = None,
                     component_ref: str | None = None,
                     limit: int | None = None,
-                    offset: int = 0) -> list[dict[str, Any]]:
+                    offset: int = 0,
+                    newest_first: bool = True) -> list[dict[str, Any]]:
+    """列候选。**默认新→旧**（`newest_first=True`），按 `updated_at` 排。
+
+    为什么默认反过来：这是告警类控制台，人打开它第一眼要的是"刚才那条出什么事了"。
+    按 created_at 升序时，新候选永远排在最后一页——实测注入故障后调查台首页看不到
+    它，于是被误认为"没检测到"（2026-11-01 用户实报）。
+
+    为什么排 `updated_at` 而不是 `created_at`：同一部件的同类故障在采集侧重启后
+    会算出相同的 candidate_id 并进**旧行**（见 `models.CandidateRow.updated_at`）。
+    按 created_at 排的话，那条"刚刚又犯了"的候选仍然沉在后面——症状与升序时一样。
+    仍保留升序与 created_at 口径：导出/回放按首次出现时间读历史需要它。
+    """
     q = session.query(M.CandidateRow).filter(
         M.CandidateRow.tenant_id == tenant_id)
     if device_sn is not None:
         q = q.filter(M.CandidateRow.device_sn == device_sn)
     if component_ref is not None:
         q = q.filter(M.CandidateRow.component_ref == component_ref)
-    # created_at 可能重复 → 追加主键做稳定排序，否则分页会漏/重
-    q = q.order_by(M.CandidateRow.created_at, M.CandidateRow.candidate_id)
+    # 时间可能重复 → 追加主键做稳定排序，否则分页会漏/重
+    if newest_first:
+        q = q.order_by(M.CandidateRow.updated_at.desc(),
+                       M.CandidateRow.candidate_id.desc())
+    else:
+        q = q.order_by(M.CandidateRow.created_at, M.CandidateRow.candidate_id)
     return _page(q, limit, offset)
+
+
+def _untriaged_query(session: Session, *, seen_since: float,
+                     recent_job_after: float | None,
+                     severities: list[str]) -> Any:
+    """「最近还活跃 + 没在冷却期内被查过 + 严重度够」的候选查询（自动分诊用）。
+
+    两个时间参数分工不同，别合并：
+    - `seen_since`：候选的 `updated_at` 必须晚于它 → 只查**最近还在报**的故障。
+      用 `created_at` 会漏掉"采集侧重启后候选 id 撞上旧行"的情况（见
+      `models.CandidateRow.updated_at`），用户实测会表现为"注入了但没检测到"。
+    - `recent_job_after`：该候选若要重查，最近一次 job 必须早于这个时刻。
+      给 `None` 表示**查过就不再查**（老行为）。
+
+    为什么要冷却而不是"有 job 就跳过"：candidate_id = hash(设备|部件|信号#seq)，
+    seq 随采集侧进程重启归零，同一故障会算出同一个 id。于是"查过就跳过"会让
+    重启后的同一故障永远查不到——演示里 reset 仿真再注入一次就复现"没检测到"。
+    冷却值把重查频率绑住（默认 15 分钟一次，与 `auto_triage_max_age_s` 对齐），既
+    修好复发，又不会在故障持续时每轮扫描烧一次 LLM。
+
+    为什么用 `NOT EXISTS` 而不是"先查候选、再查 job、内存做差"：候选表会一直长，
+    内存做差是 O(全表)。
+    """
+    job_q = session.query(M.InvestigationJobRow.job_id).filter(
+        M.InvestigationJobRow.tenant_id == M.CandidateRow.tenant_id,
+        M.InvestigationJobRow.candidate_id == M.CandidateRow.candidate_id)
+    if recent_job_after is not None:
+        job_q = job_q.filter(
+            M.InvestigationJobRow.submitted_at > float(recent_job_after))
+    return (session.query(M.CandidateRow)
+            .filter(M.CandidateRow.updated_at >= float(seen_since),
+                    M.CandidateRow.severity_hint.in_(list(severities)),
+                    ~job_q.exists()))
+
+
+def list_untriaged_candidates(session: Session, *, tenant_id: str,
+                              seen_since: float, severities: list[str],
+                              recent_job_after: float | None = None,
+                              limit: int = 10) -> list[dict[str, Any]]:
+    """单租户版本：本租户内待自动分诊的候选（新→旧）。"""
+    q = (_untriaged_query(session, seen_since=seen_since,
+                          recent_job_after=recent_job_after,
+                          severities=severities)
+         .filter(M.CandidateRow.tenant_id == tenant_id)
+         .order_by(M.CandidateRow.updated_at.desc(),
+                   M.CandidateRow.candidate_id.desc())
+         .limit(max(1, int(limit))))
+    return [_row_dict(r) for r in q.all()]
+
+
+def list_untriaged_candidates_cross_tenant(session: Session, *,
+                                           seen_since: float,
+                                           severities: list[str],
+                                           recent_job_after: float | None = None,
+                                           limit: int = 10
+                                           ) -> list[dict[str, Any]]:
+    """**跨租户**版本（后台扫描专用，调用方必须走 `session_scope(system=True)`）。
+
+    行里自带 `tenant_id`，逐条处理时据此开租户会话。诚实边界：不做租户公平调度——
+    一个租户洪泛时先占满 `limit`。本轮上限本来就是 3 条，且多租户公平排队属于
+    "规模化"的事，先如实记着而不是假装支持。
+    """
+    q = (_untriaged_query(session, seen_since=seen_since,
+                          recent_job_after=recent_job_after,
+                          severities=severities)
+         .order_by(M.CandidateRow.updated_at.desc(),
+                   M.CandidateRow.candidate_id.desc())
+         .limit(max(1, int(limit))))
+    return [_row_dict(r) for r in q.all()]
 
 
 def get_candidate(session: Session, candidate_id: str, *,

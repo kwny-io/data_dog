@@ -48,11 +48,13 @@ from .runtime import (
     _route_template,
     _set_migration_outcome,
     _set_stream,
+    _start_auto_triage_if_enabled,
     _start_checkpoint_if_enabled,
     _start_escalation_if_enabled,
     _start_job_runner_if_needed,
     _startup_mark,
     _state,
+    _stop_auto_triage,
     _stop_checkpoint,
     _stop_escalation,
     _stop_job_runner,
@@ -128,6 +130,12 @@ async def _lifespan(app: FastAPI):
         _log.error("告警升级 sweeper 启动失败",
                    extra={"error": f"{type(e).__name__}: {e}"})
     try:
+        _start_auto_triage_if_enabled()
+    except Exception as e:                           # noqa: BLE001
+        # 自动分诊是可选增强：起不来不影响 HTTP 服务（候选仍能落库，可人工发起调查）
+        _log.error("自动分诊 sweeper 启动失败",
+                   extra={"error": f"{type(e).__name__}: {e}"})
+    try:
         start_writer_if_enabled()
     except Exception as e:                           # noqa: BLE001
         # write-behind 是可选增强：起不来必须让该路径**失败关闭**（路由 503），
@@ -136,6 +144,7 @@ async def _lifespan(app: FastAPI):
                    extra={"error": f"{type(e).__name__}: {e}"})
     yield
     stop_writer()
+    _stop_auto_triage()
     _stop_escalation()
     _stop_job_runner()
     _stop_checkpoint()
