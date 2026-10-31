@@ -145,14 +145,24 @@ def test_every_referenced_extra_exists():
 
 
 def test_license_declared_and_present():
-    """pyproject 声明 MIT，就必须真有 LICENSE 文件（别只写在元数据里）。"""
+    """许可要么不声明，要么声明与文件必须一致（别一半一半）。
+
+    2026-11-01 起本项目不授予开源许可：删掉了 LICENSE 与 pyproject 里的 MIT。
+    这条守卫反过来守，防止「文件删了、元数据还写着 MIT」这种自相矛盾。
+    """
     project = _pyproject()["project"]
-    declared = str(project.get("license", {}).get("text", "")).upper()
-    assert declared == "MIT", f"pyproject 里 license 声明变了：{declared!r}"
+    declared = str(project.get("license", {}).get("text", "")).strip()
     license_file = ROOT / "LICENSE"
-    assert license_file.exists(), "缺 LICENSE 文件（pyproject 已声明 MIT）"
-    head = license_file.read_text(encoding="utf-8")[:200]
-    assert "MIT License" in head, "LICENSE 文件内容不是 MIT 正文"
+    if not declared:
+        assert not license_file.exists(), (
+            "pyproject 没有 license 声明，但仓库里还有一个 LICENSE 文件——"
+            "那等于对所有拿到副本的人继续授予该文件里的许可"
+        )
+    else:
+        assert license_file.exists(), f"pyproject 声明了 {declared!r}，就必须真有 LICENSE 文件"
+        assert declared.upper() in license_file.read_text(encoding="utf-8"), (
+            f"LICENSE 正文与 pyproject 声明的 {declared!r} 不符"
+        )
     print("PASS test_license_declared_and_present")
 
 
