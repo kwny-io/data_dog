@@ -6,7 +6,7 @@ import { Panel, DataTable, Th, Td, Toolbar, Pagination, SkeletonRows, EmptyState
 import { AlertStateMachine } from "@/components/AlertStateMachine";
 import { AlertStateBadge, SeverityBadge } from "@/components/badges";
 import { CopyId, TechValue } from "@/components/tech";
-import { useAlerts, useOutbox } from "@/lib/api/queries";
+import { useAckAlert, useAlerts, useNotifications, useNotifyStatus } from "@/lib/api/queries";
 import { humanize, technicalLine } from "@/lib/errors";
 import { emptyAlertsHint } from "@/lib/hints";
 import { useTenant } from "@/lib/providers";
@@ -32,7 +32,10 @@ export default function AlertsPage() {
     return stateFilter ? items.filter((a) => a.state === stateFilter) : items;
   }, [alerts.data, stateFilter]);
 
-  const open = rows.find((a) => a.event_id === openId) ?? null;
+  // 从**完整列表**里找，不是筛选后的 `rows`：确认接手会把告警推进到 `recovering`，
+  // 它随即不再属于当前的状态筛选——若按 `rows` 找，抽屉会在点下确认的瞬间自己消失，
+  // 看起来像是操作失败。筛选控制的是表格显示什么，不该顺手关掉正在看的详情。
+  const open = (alerts.data?.items ?? []).find((a) => a.event_id === openId) ?? null;
 
   return (
     <div className="apple-ui stagger space-y-4">
@@ -194,12 +197,11 @@ function CheckGlyph() {
 /** Detail drawer: summary, actions, the real transition history as a timeline,
  *  the linked investigation, and the outbox delivery status. */
 function AlertDrawer({ alert, onClose }: { alert: AlertEvent; onClose: () => void }) {
-  const outbox = useOutbox({ status: undefined }, { limit: 500 });
+  const deliveries = useNotifications({ event_id: alert.event_id });
+  const status = useNotifyStatus();
+  const ack = useAckAlert();
 
-  const related = useMemo(
-    () => (outbox.data?.items ?? []).filter((o) => o.event_id === alert.event_id),
-    [outbox.data, alert.event_id],
-  );
+  const items = deliveries.data?.items ?? [];
 
   return (
     <div className="fixed inset-0 z-40 flex justify-end" role="dialog" aria-modal="true" aria-label="告警详情">
@@ -227,9 +229,22 @@ function AlertDrawer({ alert, onClose }: { alert: AlertEvent; onClose: () => voi
             </div>
             <CopyId id={alert.event_id} className="mt-1" />
           </div>
-          <Button size="sm" onClick={onClose}>
-            关闭
-          </Button>
+          <div className="flex shrink-0 items-center gap-2">
+            {isActiveAlert(alert.state) && (
+              <Button
+                size="sm"
+                variant="primary"
+                disabled={ack.isPending}
+                onClick={() => ack.mutate(alert.event_id)}
+                title="确认接手：停止该告警的自动升级计时"
+              >
+                {ack.isPending ? "确认中…" : ack.isSuccess ? "已确认" : "确认接手"}
+              </Button>
+            )}
+            <Button size="sm" onClick={onClose}>
+              关闭
+            </Button>
+          </div>
         </header>
 
         <div className="space-y-5 px-5 py-4">
@@ -281,19 +296,55 @@ function AlertDrawer({ alert, onClose }: { alert: AlertEvent; onClose: () => voi
             </Section>
           )}
 
-          <Section title="投递状态" subtitle="与该告警关联的投递记录">
-            {outbox.isPending ? (
+          <Section title="通知投递" subtitle="按值班表发给谁、发了没、确认了没">
+            {deliveries.isPending ? (
               <SkeletonRows rows={2} />
-            ) : related.length === 0 ? (
-              <p className="text-sm text-ink-muted">没有找到与该事件关联的投递记录。</p>
+            ) : deliveries.isError ? (
+              <p className="text-sm text-critical">{humanize(deliveries.error).title}</p>
+            ) : items.length === 0 ? (
+              <p className="text-sm text-ink-muted">
+                这条告警没有投递记录。
+                {status.data && !status.data.ready
+                  ? `通知链路当前未就绪：${status.data.reason}`
+                  : "产生时若无人值班，按失败关闭策略不会外发，这是预期行为。"}
+              </p>
             ) : (
-              <ul className="space-y-1.5">
-                {related.map((o, i) => (
-                  <li key={i} className="flex items-center justify-between text-sm">
-                    <code className="reading text-xs">{String(o.id ?? "—")}</code>
-                    <span className="reading text-xs text-ink-muted">
-                      {String(o.status ?? "—")} · 尝试 {String(o.attempts ?? 0)} 次
-                    </span>
+              <ul className="space-y-2">
+                {items.map((d) => (
+                  <li
+                    key={d.delivery_id}
+                    className="rounded-[var(--radius-token)] border border-rule bg-panel/40 px-2.5 py-2"
+                  >
+                    <div className="flex flex-wrap items-center gap-2 text-sm">
+                      <Badge
+                        tone={
+                          d.status === "acked"
+                            ? "confirmed"
+                            : d.status === "failed"
+                              ? "critical"
+                              : d.status === "escalated"
+                                ? "warning"
+                                : "primary"
+                        }
+                        dot
+                        filled
+                      >
+                        {DELIVERY_LABEL[d.status] ?? d.status}
+                      </Badge>
+                      <span className="font-medium text-ink">{d.assignee || "(未署名)"}</span>
+                      <span className="text-ink-faint">
+                        L{d.level} · {d.channel}
+                        {d.target ? ` → ${d.target}` : ""}
+                      </span>
+                    </div>
+                    <div className="reading mt-1 text-[11px] text-ink-faint">
+                      发出 {formatTime(d.sent_at)} · 确认时限 {formatTime(d.ack_deadline)}
+                      {d.acked_at ? ` · 已确认 ${formatTime(d.acked_at)}` : ""}
+                      {d.attempts > 1 ? ` · 第 ${d.attempts} 次尝试` : ""}
+                    </div>
+                    {d.last_error && (
+                      <p className="mt-1 text-[11px] text-critical">{d.last_error}</p>
+                    )}
                   </li>
                 ))}
               </ul>
@@ -304,6 +355,15 @@ function AlertDrawer({ alert, onClose }: { alert: AlertEvent; onClose: () => voi
     </div>
   );
 }
+
+/** 投递台账的状态词。后端状态是有限集合（见 alerting/escalation.py），
+ *  但未知值仍要原样显示——把没见过的状态藏起来比显示得难看更糟。 */
+const DELIVERY_LABEL: Record<string, string> = {
+  pending: "等待确认",
+  acked: "已接手",
+  escalated: "已升级",
+  failed: "到顶未确认",
+};
 
 function Section({
   title,

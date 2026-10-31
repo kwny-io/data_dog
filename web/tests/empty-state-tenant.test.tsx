@@ -9,12 +9,19 @@ import { Providers } from "@/lib/providers";
  * 这里证明**组件真的把 provider 里的租户传进去了**（provider → 组件 → 空态）。
  * 少了这一层，文案对了但页面上可能根本没有它（默认值、漏传 props、用了别的 ctx）。
  */
+// mock 必须覆盖组件**实际 import 的每一个** hook：这里漏一个，模块级 import 拿到
+// `undefined`，组件一渲染就抛错，而报错信息指向的是"没有这个导出"，不是"你漏 mock 了"。
 vi.mock("@/lib/api/queries", () => ({
   useCandidates: () => ({
     isPending: false,
     isError: false,
     data: { items: [], total: 0 },
     refetch: () => {},
+  }),
+  useInvestigationJobs: () => ({
+    isPending: false,
+    isError: false,
+    data: { items: [], total: 0 },
   }),
 }));
 

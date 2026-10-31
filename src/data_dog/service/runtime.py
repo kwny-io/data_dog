@@ -297,10 +297,11 @@ def _set_escalation(sweeper) -> None:
     with _escalation_lock:
         _escalation = sweeper
 def _start_escalation_if_enabled() -> None:
-    """起告警升级 sweeper（`DD_NOTIFY_ENABLED=1`）。
+    """起告警升级 sweeper（`DD_NOTIFY_ENABLED`，默认开）。
 
-    默认关：不配 `DD_NOTIFY_ENABLED` 时告警流止于 SaaS adapter（落库审计），不主动
-    外发、不升级。开启后才按值班表派发并计时升级。
+    起来的是**机制**：周期性扫描超时未确认的投递并逐级升级。没排班时无事可扫
+    （`dispatch` 一律 `no_oncall`），所以默认开不等于默认打扰人。设 0 则整条
+    升级链停摆（连计时都不跑）。
     """
     if not settings.notify_enabled():
         return

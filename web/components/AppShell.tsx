@@ -1,6 +1,7 @@
 "use client";
 
 import Link from "next/link";
+import type { Route } from "next";
 import { usePathname } from "next/navigation";
 
 import { ThemeToggle } from "@/components/ThemeToggle";
@@ -10,13 +11,17 @@ import { HealthBadge } from "@/components/HealthBadge";
 import { Logo } from "@/components/Logo";
 import clsx from "clsx";
 
-const NAV = [
+// `href` 标注成 `Route`（而不是靠 `as const` 推导联合类型）：Link 的 href 是把
+// 每个字面量单独拿去匹配 typed-routes 的，传一个联合类型会让它匹配不上任何一
+// 条重载——新加一个导航项就编译不过，看起来像是路由没生成。
+const NAV: { href: Route; label: string; hint: string }[] = [
   { href: "/", label: "仪表盘", hint: "服务健康与业务量" },
   { href: "/investigate", label: "调查台", hint: "候选 → 调查 → 报告" },
   { href: "/alerts", label: "告警", hint: "状态机与投递" },
+  { href: "/oncall", label: "值班", hint: "排班与通知通道" },
   { href: "/operators", label: "算子", hint: "检测算子清单" },
   { href: "/evals", label: "评估", hint: "离线评估结果" },
-] as const;
+];
 
 export function AppShell({ children }: { children: React.ReactNode }) {
   const pathname = usePathname();

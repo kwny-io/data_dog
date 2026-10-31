@@ -172,7 +172,11 @@ def check(environ: dict[str, str] | None = None) -> dict[str, Any]:
                  "启动自动补齐分区 + 结构变更互斥被显式关闭：每个副本启动都会自己动手做 DDL",
                  "删掉这一项（默认开），或关掉 DD_PARTITION_AUTO_ENSURE 交给集群 CronJob")
 
-    if _truthy(env, "DD_NOTIFY_ENABLED") and _truthy(env, "DD_NOTIFY_ALLOW_PRIVATE"):
+    # `DD_NOTIFY_ENABLED` 现在默认开，所以这里不能用 `_truthy(..., default=False)`
+    # ——不写这个变量时机制本来就是跑的，警告得照样出，否则「SSRF 门已打开」会在
+    # 最常见的部署形态下被静默跳过。只有显式置 0（连机制都关了）才不该报。
+    if (_truthy(env, "DD_NOTIFY_ENABLED", default=True)
+            and _truthy(env, "DD_NOTIFY_ALLOW_PRIVATE")):
         warn("DD_NOTIFY_ALLOW_PRIVATE",
              "通知目标允许内网/回环：SSRF 门已打开（默认失败关闭）",
              "只在受信内网置 1")

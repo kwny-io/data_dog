@@ -281,3 +281,160 @@ def test_tenant_isolation(client):
     EscalationEngine().dispatch(tenant_id="tenant-a", alert=_alert(client))
     assert client.get("/v1/notifications", headers=_T2).json()["count"] == 0
     assert client.get("/v1/oncall", headers=_T2).json()["count"] == 0
+
+
+# ---------------------------------------------------------------- 值班表增删
+
+
+def test_delete_oncall_removes_entry(client):
+    """删掉的班不再被解析到——排错班（写错日期/写错人）必须有办法撤销。"""
+    rid = _seed_rota("tenant-a", domain="joint_motor", level=1, assignee="alice")
+    assert client.get("/v1/oncall", headers=_Q).json()["resolved"]["assignee"] == "alice"
+
+    r = client.delete(f"/v1/oncall/{rid}", headers=_Q)
+    assert r.status_code == 200, r.text
+    body = client.get("/v1/oncall", headers=_Q).json()
+    assert body["count"] == 0
+    assert body["resolved"] is None, "删完就该没人值班，不能还解析出一个幽灵"
+
+    # 幂等性不是这里的目标：第二次删要老实说 404，而不是假装成功
+    assert client.delete(f"/v1/oncall/{rid}", headers=_Q).status_code == 404
+
+
+def test_delete_oncall_is_tenant_scoped(client):
+    """tenant-b 不能删 tenant-a 的班（跨租户写是最不该漏的门）。"""
+    rid = _seed_rota("tenant-a", domain="joint_motor", level=1, assignee="alice")
+    assert client.delete(f"/v1/oncall/{rid}", headers=_T2).status_code == 404
+    assert client.get("/v1/oncall", headers=_Q).json()["count"] == 1
+
+
+# ---------------------------------------------------------------- 渠道状态 / 测试发送
+
+
+def test_notify_status_reports_channels_without_leaking_secrets(client, monkeypatch):
+    """状态端点要说清"配没配"，但**绝不回显凭据**（URL 里带 token）。"""
+    monkeypatch.setenv("DD_IM_WEBHOOK_URL",
+                       "https://open.feishu.cn/open-apis/bot/v2/hook/SECRET-TOKEN")
+    monkeypatch.setenv("DD_SMTP_HOST", "smtp.example.com")
+    # im 通道靠环境变量兜底，所以条目本身不需要 target
+    _seed_rota("tenant-a", domain="joint_motor", level=1, assignee="alice",
+               channel="im", target="")
+    r = client.get("/v1/notify/status", headers=_Q)
+    assert r.status_code == 200, r.text
+    body = r.json()
+
+    assert body["enabled"] is True
+    assert body["sweeper_alive"] is True, "默认开机就该有 sweeper 在跑"
+    channels = {c["channel"]: c for c in body["channels"]}
+    assert channels["im"]["configured"] is True
+    assert channels["email"]["configured"] is True
+    # 开关开 + sweeper 活 + 有生效值班 + 通道配齐 → 端到端就绪
+    assert body["rota_active"] == 1
+    assert body["ready"] is True, body
+    assert body["reason"] == ""
+
+    assert "SECRET-TOKEN" not in r.text, "凭据不能出现在响应里"
+
+
+def test_notify_status_says_why_it_is_not_ready(client, monkeypatch):
+    """没配任何通道时不能只回一个 ready=false 就完事——必须说明卡在哪。"""
+    monkeypatch.delenv("DD_IM_WEBHOOK_URL", raising=False)
+    monkeypatch.delenv("DD_SMTP_HOST", raising=False)
+    body = client.get("/v1/notify/status", headers=_Q).json()
+    channels = {c["channel"]: c for c in body["channels"]}
+    assert channels["im"]["configured"] is False
+    assert channels["email"]["configured"] is False
+    assert channels["im"]["hint"] == "DD_IM_WEBHOOK_URL", "要告诉人配哪个变量"
+    assert body["ready"] is False
+    # 没有生效值班时，最该说的是"没人值班"，而不是"通道没配"——
+    # 通道配得再齐，排不到人一样一条都发不出去。
+    assert "值班" in body["reason"], body["reason"]
+
+
+def test_notify_status_flags_rota_whose_channel_is_unconfigured(client, monkeypatch):
+    """有班但通道没配 → 不能说 ready（这正是"以为配好了其实没发"那种失败）。"""
+    monkeypatch.delenv("DD_IM_WEBHOOK_URL", raising=False)
+    _seed_rota("tenant-a", domain="joint_motor", level=1, assignee="alice",
+               channel="im", target="")
+    body = client.get("/v1/notify/status", headers=_Q).json()
+    assert body["rota_active"] == 1
+    assert body["ready"] is False
+    assert body["rota_problems"], "必须点名是哪条班配不全"
+    assert body["rota_problems"][0]["rota_id"]
+    assert "DD_IM_WEBHOOK_URL" in body["rota_problems"][0]["problem"]
+
+
+def test_notify_status_ignores_rota_outside_its_window(client):
+    """过了期的班不算数——不能让昨天下班的人继续顶着"在值班"的帽子。"""
+    now = time.time()
+    _seed_rota("tenant-a", domain="joint_motor", level=1, assignee="alice",
+               start=now - 7200, end=now - 3600)
+    body = client.get("/v1/notify/status", headers=_Q).json()
+    assert body["rota_total"] == 1
+    assert body["rota_active"] == 0
+    assert body["ready"] is False
+    assert "值班" in body["reason"]
+
+
+def test_notify_test_sends_through_real_notifier_path(client, monkeypatch):
+    """测试发送必须走**同一套** NotifierRegistry，而不是自己拼一份请求。
+
+    这里用内网假 HTTP server（`DD_NOTIFY_ALLOW_PRIVATE=1` 已放行）接收真请求，
+    校验发出去的是 IM 通道该有的载荷——通不通，要能被真实验证。
+    """
+    import json
+    import threading
+    from http.server import BaseHTTPRequestHandler, HTTPServer
+
+    received: list[dict] = []
+
+    class _H(BaseHTTPRequestHandler):
+        def do_POST(self):                                  # noqa: N802
+            n = int(self.headers.get("Content-Length") or 0)
+            received.append(json.loads(self.rfile.read(n) or b"{}"))
+            self.send_response(200)
+            self.end_headers()
+            self.wfile.write(b'{"ok":true}')
+
+        def log_message(self, *a):                           # 静音
+            pass
+
+    srv = HTTPServer(("127.0.0.1", 0), _H)
+    threading.Thread(target=srv.serve_forever, daemon=True).start()
+    target = f"http://127.0.0.1:{srv.server_address[1]}/hook"
+    try:
+        r = client.post("/v1/notify/test", headers=_Q,
+                        json={"channel": "im", "target": target})
+        assert r.status_code == 200, r.text
+        body = r.json()
+        assert body["ok"] is True, body
+    finally:
+        srv.shutdown()
+
+    assert len(received) == 1
+    assert received[0]["msg_type"] == "text"
+    assert "[TEST]" in received[0]["content"]["text"]
+
+
+def test_notify_test_fails_closed_on_private_target(client, monkeypatch):
+    """测试端点**不是**绕过 SSRF 门的后门：默认拦住内网目标。"""
+    monkeypatch.delenv("DD_NOTIFY_ALLOW_PRIVATE", raising=False)
+    r = client.post("/v1/notify/test", headers=_Q,
+                    json={"channel": "webhook", "target": "http://127.0.0.1:9/x"})
+    assert r.status_code == 200
+    body = r.json()
+    assert body["ok"] is False
+    assert "target_denied" in body["detail"]
+
+
+def test_notify_test_unknown_channel_fails(client):
+    body = client.post("/v1/notify/test", headers=_Q,
+                       json={"channel": "carrier-pigeon"}).json()
+    assert body["ok"] is False
+    assert "unknown_channel" in body["detail"]
+
+
+def test_notify_endpoints_require_tenant(client):
+    assert client.get("/v1/notify/status").status_code == 401
+    assert client.post("/v1/notify/test", json={"channel": "im"}).status_code == 401
+    assert client.delete("/v1/oncall/rota_x").status_code == 401

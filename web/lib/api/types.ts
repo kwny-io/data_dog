@@ -320,6 +320,92 @@ export interface OutboxRow {
   [k: string]: unknown;
 }
 
+// ------------------------------------------------- 值班表 / 投递（P4-3）
+
+export type NotifyChannel = "webhook" | "email" | "im";
+
+/** `GET /v1/oncall` 的一条排班。时间是 **epoch 秒（float）**，展示要 `* 1000`。 */
+export interface RotaEntry {
+  rota_id: string;
+  /** `"*"` 表示通配（任何领域都匹配）；否则是 `component_ref` 的首段。 */
+  domain: string;
+  level: number;
+  assignee: string;
+  start_at: number;
+  end_at: number;
+  channel: NotifyChannel | string;
+  /** webhook → URL；email → 收件地址；im → 留空则用 `DD_IM_WEBHOOK_URL`。 */
+  target: string;
+}
+
+export interface OncallResponse {
+  ok: true;
+  count: number;
+  items: RotaEntry[];
+  /** 该时刻（默认现在）实际会被派给谁；无人值班 → null（**失败关闭**）。 */
+  resolved: RotaEntry | null;
+}
+
+/** 一条投递台账记录——"这条告警通知到谁、确认了没"的落点。 */
+export interface AlertDelivery {
+  delivery_id: string;
+  event_id: string;
+  level: number;
+  domain: string;
+  channel: string;
+  target: string;
+  assignee: string;
+  /** pending → 等确认；acked → 有人接手；escalated → 已升级；failed → 到顶未确认。 */
+  status: "pending" | "acked" | "escalated" | "failed" | string;
+  attempts: number;
+  sent_at: number;
+  acked_at: number | null;
+  ack_deadline: number;
+  last_error: string;
+  created_at: number;
+}
+
+export interface NotificationList {
+  ok: true;
+  count: number;
+  items: AlertDelivery[];
+}
+
+export interface NotifyChannelState {
+  channel: NotifyChannel | string;
+  label: string;
+  configured: boolean;
+  /** 未配置时告诉人该设哪个环境变量——不要让人去翻文档猜。 */
+  hint: string;
+}
+
+/** `GET /v1/notify/status` — 一句话回答"我排的班，告警真会发出去吗"。 */
+export interface NotifyStatus {
+  ok: true;
+  enabled: boolean;
+  sweeper_alive: boolean;
+  lease_holder: string;
+  max_level: number;
+  /** `{"1": 300, "2": 600, ...}`，键是字符串形式的级别。 */
+  sla_s: Record<string, number>;
+  sweep_interval_s: number;
+  channels: NotifyChannelState[];
+  rota_total: number;
+  rota_active: number;
+  /** 生效中但**发不出去**的班：通道没配 / 缺目标。空数组 = 都配齐了。 */
+  rota_problems: { rota_id: string; assignee: string; problem: string }[];
+  ready: boolean;
+  /** `ready=false` 时一定是卡在哪一环的人话说明；`ready=true` 时为空串。 */
+  reason: string;
+}
+
+export interface NotifyTestResult {
+  ok: boolean;
+  channel: string;
+  detail: string;
+  receipt: string;
+}
+
 // ----------------------------------------------------- probes & summary(§3.7)
 
 export interface Healthz {

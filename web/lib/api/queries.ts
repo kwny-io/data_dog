@@ -13,6 +13,7 @@
 import {
   useMutation,
   useQuery,
+  useQueryClient,
   type UseMutationResult,
   type UseQueryResult,
 } from "@tanstack/react-query";
@@ -192,6 +193,115 @@ export function useReports(
     queryFn: ({ signal }) => api.listReports(page, { signal }),
     placeholderData: (prev) => prev,
     retry: false, // backend stage D
+  });
+}
+
+// ------------------------------------------------- 值班 / 通知（P4-3）
+//
+// 写操作后**都要失效** `["notify-status"]`：开关、sweeper、生效排班三者共同决定
+// `ready`，改了排班却不刷新状态，界面会停在"就绪"或"未就绪"的旧结论上——而这个
+// 结论恰恰是运维据以判断"告警会不会发出去"的依据，不能滞后。
+
+/** 排班表 + 此刻实际派给谁。30s 刷新：值班是按分钟看的，不必更密。 */
+export function useOncall(
+  filters: { domain?: string } = {},
+): UseQueryResult<import("./types").OncallResponse, unknown> {
+  return useQuery({
+    queryKey: ["oncall", filters],
+    queryFn: ({ signal }) => api.listOncall(filters, { signal }),
+    refetchInterval: 30_000,
+    ...READ_OPTS,
+  });
+}
+
+export function useNotifyStatus(): UseQueryResult<
+  import("./types").NotifyStatus,
+  unknown
+> {
+  return useQuery({
+    queryKey: ["notify-status"],
+    queryFn: ({ signal }) => api.notifyStatus({ signal }),
+    refetchInterval: 20_000,
+    ...READ_OPTS,
+  });
+}
+
+export function useNotifications(
+  filters: { event_id?: string } = {},
+): UseQueryResult<import("./types").NotificationList, unknown> {
+  return useQuery({
+    queryKey: ["notifications", filters],
+    queryFn: ({ signal }) => api.listNotifications(filters, { signal }),
+    enabled: Boolean(filters.event_id),
+    ...READ_OPTS,
+  });
+}
+
+function useNotifyInvalidate() {
+  const qc = useQueryClient();
+  return () => {
+    void qc.invalidateQueries({ queryKey: ["oncall"] });
+    void qc.invalidateQueries({ queryKey: ["notify-status"] });
+    void qc.invalidateQueries({ queryKey: ["notifications"] });
+  };
+}
+
+/** 新建/覆盖一条排班（后端按 (domain, level, start_at) 幂等收敛）。 */
+export function usePutOncall(): UseMutationResult<
+  Awaited<ReturnType<typeof api.putOncall>>,
+  unknown,
+  Omit<import("./types").RotaEntry, "rota_id">
+> {
+  const invalidate = useNotifyInvalidate();
+  return useMutation({
+    mutationFn: (body) => api.putOncall(body),
+    onSuccess: invalidate,
+    retry: false,      // 422 是确定性拒绝，重试只会再拒一次
+  });
+}
+
+export function useDeleteOncall(): UseMutationResult<
+  Awaited<ReturnType<typeof api.deleteOncall>>,
+  unknown,
+  string
+> {
+  const invalidate = useNotifyInvalidate();
+  return useMutation({
+    mutationFn: (rotaId) => api.deleteOncall(rotaId),
+    onSuccess: invalidate,
+    retry: false,
+  });
+}
+
+/** 打一条真实测试消息。成功后**也要**刷新状态——它证明的是"现在这条通"。 */
+export function useTestNotify(): UseMutationResult<
+  Awaited<ReturnType<typeof api.testNotify>>,
+  unknown,
+  { channel: string; target?: string }
+> {
+  const invalidate = useNotifyInvalidate();
+  return useMutation({
+    mutationFn: (body) => api.testNotify(body),
+    // 不动 notify-status：测试发送不改配置，改不了 ready 的结论
+    onSettled: invalidate,
+    retry: false,
+  });
+}
+
+/** 确认告警：停止升级。成功后告警列表与投递台账都要重取。 */
+export function useAckAlert(): UseMutationResult<
+  Awaited<ReturnType<typeof api.ackAlert>>,
+  unknown,
+  string
+> {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: (eventId) => api.ackAlert(eventId),
+    onSuccess: () => {
+      void qc.invalidateQueries({ queryKey: ["alerts"] });
+      void qc.invalidateQueries({ queryKey: ["notifications"] });
+    },
+    retry: false,
   });
 }
 

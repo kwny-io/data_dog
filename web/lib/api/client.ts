@@ -228,7 +228,9 @@ function jobErrorCode(job: InvestigationJob): ApiErrorCode {
 // ---------------------------------------------------------------- request
 
 interface RequestOptions {
-  method?: "GET" | "POST";
+  // PUT/DELETE 是值班表编辑必需（增删排班）。别再加方法前先想清楚：这个客户端
+  // 目前是 fetch 的一层薄封装，多一个方法就意味着多一条没人检查的写路径。
+  method?: "GET" | "POST" | "PUT" | "DELETE";
   body?: unknown;
   ctx?: RequestContext;
   timeoutMs?: number;
@@ -474,6 +476,86 @@ export const api = {
       query: { ...filters, ...pageQuery(page) },
       signal: opts?.signal,
     }).then(requireArray);
+  },
+
+  // ------------------------------------------------- 值班 / 通知（P4-3）
+  //
+  // 写路径（PUT/DELETE/test）都不走 `requireArray`：它们回的是单个对象，
+  // 不是分页。失败由 `request` 统一抛 ApiError，调用方只需处理成功分支。
+
+  /** 当前排班表 + 此刻实际会派给谁（`resolved`，无人值班为 null）。 */
+  listOncall(
+    filters: { domain?: string; at?: number } = {},
+    opts?: { signal?: AbortSignal },
+  ) {
+    return request<import("./types").OncallResponse>("/v1/oncall", {
+      query: filters,
+      signal: opts?.signal,
+    });
+  },
+
+  /**
+   * 新建或覆盖一条排班。
+   *
+   * `rota_id` 由后端按 (domain, level, start_at) **确定性派生**——同一班次反复提交
+   * 收敛到同一行，所以这个接口天然幂等，重复点击不会排出两份班。
+   */
+  putOncall(
+    body: Omit<import("./types").RotaEntry, "rota_id">,
+    opts?: { signal?: AbortSignal },
+  ) {
+    return request<{ ok: true; rota: import("./types").RotaEntry }>("/v1/oncall", {
+      method: "PUT",
+      body,
+      signal: opts?.signal,
+    });
+  },
+
+  deleteOncall(rotaId: string, opts?: { signal?: AbortSignal }) {
+    return request<{ ok: true; rota_id: string }>(
+      `/v1/oncall/${encodeURIComponent(rotaId)}`,
+      { method: "DELETE", signal: opts?.signal },
+    );
+  },
+
+  /** 通知链路端到端状态（开关 / sweeper / 通道 / 生效排班是否发得出去）。 */
+  notifyStatus(opts?: { signal?: AbortSignal }) {
+    return request<import("./types").NotifyStatus>("/v1/notify/status", {
+      signal: opts?.signal,
+      timeoutMs: 5000,
+    });
+  },
+
+  /** 打一条真实测试消息。走与生产派发同一条路径，所以通了就是真能通。 */
+  testNotify(
+    body: { channel: string; target?: string },
+    opts?: { signal?: AbortSignal },
+  ) {
+    return request<import("./types").NotifyTestResult>("/v1/notify/test", {
+      method: "POST",
+      body,
+      signal: opts?.signal,
+      // SMTP 建连 + 握手可能拖到十几秒，别用默认短超时把人吓成"失败了"
+      timeoutMs: 30_000,
+    });
+  },
+
+  listNotifications(
+    filters: { event_id?: string; status?: string; limit?: number } = {},
+    opts?: { signal?: AbortSignal },
+  ) {
+    return request<import("./types").NotificationList>("/v1/notifications", {
+      query: filters,
+      signal: opts?.signal,
+    });
+  },
+
+  /** 确认告警：停止升级，并把该告警所有 pending 投递置 acked。 */
+  ackAlert(eventId: string, opts?: { signal?: AbortSignal }) {
+    return request<{ ok: true; event_id: string; acked: number }>(
+      `/v1/alerts/${encodeURIComponent(eventId)}/ack`,
+      { method: "POST", signal: opts?.signal },
+    );
   },
 
   listReports(page?: PageParams, opts?: { signal?: AbortSignal }) {

@@ -1386,12 +1386,19 @@ def forecast_thresholds() -> dict[str, float]:
 # ---------------------------------------------------------------- 通知 / 值班 / 升级（P4-3）
 
 def notify_enabled() -> bool:
-    """是否在调查产事件后**主动投递通知**（默认关）。
+    """是否启用「值班表 + 升级」这套机制（默认**开**）。
 
-    默认关：既有部署的告警流止于 SaaS adapter（落库审计）；开启后才会按值班表
-    派发到 webhook/邮件/IM。开启即意味着"会真的往外发消息"，故默认不干扰。
+    开的是**机制**，不是**外发**：sweeper 起来、按值班表解析当前值班人、按 SLA
+    计时升级；但**没有任何值班条目时 `dispatch` 返回 `no_oncall`，一条消息都不
+    会发出去**（失败关闭，见 `alerting/escalation.py::dispatch`）。真正会往外发，
+    需要同时满足：① 排了班；② 那条班选了通道并给了目标；③ 该通道自己配好了
+    环境变量（`DD_IM_WEBHOOK_URL` / `DD_SMTP_*`）。
+
+    所以"默认开"换来的是：值班表一排好、渠道一配好，`/v1/notify/status` 立刻
+    说"就绪"，不用再去猜还要翻哪个开关——而没配之前它是个完全静默的空转，
+    不打扰任何人。要彻底关掉（连计时都不跑）设 `DD_NOTIFY_ENABLED=0`。
     """
-    return _get_bool("DD_NOTIFY_ENABLED", default=False)
+    return _get_bool("DD_NOTIFY_ENABLED", default=True)
 
 
 def notify_ack_sla_s() -> float:
