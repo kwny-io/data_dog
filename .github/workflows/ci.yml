@@ -67,7 +67,7 @@ jobs:
         run: |
           python scripts/gen_requirements.py --check
           python scripts/readme_counts.py --check
-      - name: 元数据一致性测试（pyproject ↔ README ↔ LICENSE ↔ 入口 ↔ Schema）
+      - name: 元数据一致性测试（pyproject ↔ README ↔ 许可 ↔ 入口 ↔ Schema）
         run: pytest -q tests/test_project_meta.py
 
   test:
