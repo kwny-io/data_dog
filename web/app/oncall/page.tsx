@@ -285,7 +285,17 @@ function ChannelCard({
           // 未配置的通道点了必然失败——不是"试试看"，是注定报错。禁用并让上面那行
           // hint 说清要设哪个变量，比让人点一下再读到一条错误更有用。
           disabled={testing || !configured || (needsTarget && !target.trim())}
-          title={configured ? undefined : `先配置 ${hint} 再测试`}
+          // 禁用必须说清原因，否则按钮看起来只是坏了。三种情况各给一句：
+          // 通道没配 / 缺测试目标 / 正在发。
+          title={
+            !configured
+              ? `先配置 ${hint} 再测试`
+              : needsTarget && !target.trim()
+                ? channel === "email"
+                  ? "先填收件地址"
+                  : "先填一个回调 URL"
+                : undefined
+          }
           onClick={() => onTest(target.trim())}
         >
           {testing ? "发送中…" : "发送测试"}
@@ -697,10 +707,10 @@ function RotaForm() {
           label="目标"
           hint={
             channel === "im"
-              ? "留空则用 DD_IM_WEBHOOK_URL"
+              ? "可留空，留空则用 DD_IM_WEBHOOK_URL"
               : channel === "email"
-                ? "收件地址"
-                : "回调 URL"
+                ? "收件地址（必填）"
+                : "回调 URL（必填）"
           }
           className="sm:col-span-2"
         >
