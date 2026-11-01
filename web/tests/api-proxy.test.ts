@@ -18,6 +18,7 @@ import {
   resolveProxyConfig,
   resolveTenant,
   safeEqual,
+  selectableTenants,
   TENANT_COOKIE,
   sanitizeApiPath,
 } from "@/lib/api/proxy";
@@ -295,6 +296,79 @@ describe("proxy — 租户选择允许清单（A10）", () => {
     expect(parseTenants(" a , b ,, a ")).toEqual(["a", "b"]);
     expect(parseTenants("")).toEqual([]);
     expect(parseTenants(undefined)).toEqual([]);
+  });
+});
+
+// ------------------------------------------- 界面可选项：必须与代理判据同源
+
+describe("proxy — 界面可选的租户（selectableTenants）", () => {
+  const LIST = { ...BASE_ENV, DD_WEB_TENANTS: "tenant-a, tenant-b" } as Record<
+    string,
+    string | undefined
+  >;
+
+  it("未配允许清单 → 空（界面不给切换控件，保持单租户）", () => {
+    expect(selectableTenants(new Headers(), resolveProxyConfig(BASE_ENV))).toEqual([]);
+  });
+
+  it("配了允许清单、无用户身份 → 清单原样作为可选项", () => {
+    expect(selectableTenants(new Headers(), resolveProxyConfig(LIST))).toEqual([
+      "tenant-a",
+      "tenant-b",
+    ]);
+  });
+
+  // 这一组是本次加控件时最容易写错的地方：开了可信反代身份后，真正生效的上限是
+  // "用户授权 ∩ 允许清单"。界面若照全局清单列选项，操作员点下去必撞 403，
+  // 而界面看上去只是"没数据 / 控制台坏了"。
+  const TRUSTED = {
+    ...LIST,
+    DD_WEB_TRUST_PROXY_AUTH: "1",
+    DD_WEB_USER_TENANTS: "alice:tenant-a;bob:tenant-b",
+  } as Record<string, string | undefined>;
+
+  it("开了用户身份 → 只列该用户被授权的那些（与允许清单取交集）", () => {
+    const cfg = resolveProxyConfig(TRUSTED);
+    expect(selectableTenants(new Headers({ "x-auth-request-user": "alice" }), cfg)).toEqual([
+      "tenant-a",
+    ]);
+    expect(selectableTenants(new Headers({ "x-auth-request-user": "bob" }), cfg)).toEqual([
+      "tenant-b",
+    ]);
+  });
+
+  it("用户被授权了清单外的租户 → 该租户不列（代理会 403）", () => {
+    const cfg = resolveProxyConfig({
+      ...TRUSTED,
+      DD_WEB_USER_TENANTS: "carol:tenant-a,tenant-z",
+    });
+    expect(selectableTenants(new Headers({ "x-auth-request-user": "carol" }), cfg)).toEqual([
+      "tenant-a",
+    ]);
+  });
+
+  it("缺身份头 / 未知用户 → 空，不回落成全局清单（失败关闭）", () => {
+    const cfg = resolveProxyConfig(TRUSTED);
+    expect(selectableTenants(new Headers(), cfg)).toEqual([]);
+    expect(
+      selectableTenants(new Headers({ "x-auth-request-user": "mallory" }), cfg),
+    ).toEqual([]);
+  });
+
+  it("每一条列出的选项，拿去请求都不会被代理拒（选项与判据同源）", () => {
+    // 这是上面几条真正要保证的性质：列出来 = 选得中。逐一构造带该 cookie 的请求，
+    // 走 resolveIdentity 看它是否 200 —— 一旦哪天两处判据漂移，这条先红。
+    const cfg = resolveProxyConfig(TRUSTED);
+    for (const user of ["alice", "bob"]) {
+      const base = new Headers({ "x-auth-request-user": user });
+      for (const t of selectableTenants(base, cfg)) {
+        const req = new Headers({
+          "x-auth-request-user": user,
+          cookie: `${TENANT_COOKIE}=${t}`,
+        });
+        expect(resolveIdentity(req, cfg)).toEqual({ ok: true, user, tenant: t });
+      }
+    }
   });
 });
 

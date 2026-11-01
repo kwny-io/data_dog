@@ -332,11 +332,32 @@ export function resolveIdentity(
 }
 
 
+/**
+ * 当前请求方**可以选**的租户清单（界面控件用；空数组 = 不给选，保持单租户行为）。
+ *
+ * 为什么不能直接把 `DD_WEB_TENANTS` 交给界面：开启 `DD_WEB_TRUST_PROXY_AUTH=1` 后，
+ * 真正生效的上限是**用户授权清单**与允许清单的交集——`resolveIdentity` 对越权租户回 403。
+ * 界面若照全局允许清单列出选项，操作员点下去只会撞上 403，而且看起来像是控制台坏了。
+ * 所以选项必须按**同一个判据**算，与 `resolveIdentity` 保持同源。
+ *
+ * 失败关闭：身份头缺失 / 用户未知 → 返回空（不给选），不回落成全局清单。
+ */
+export function selectableTenants(incoming: Headers, cfg: ProxyConfig): string[] {
+  if (!cfg.trustProxyAuth) return cfg.tenants;
+
+  const user = (incoming.get(cfg.userHeader) ?? "").trim();
+  const own = user ? cfg.userTenants.get(user) : undefined;
+  if (!own || own.length === 0) return [];
+  // 与 resolveIdentity 一致：允许清单为空时用户清单本身就是上限。
+  return cfg.tenants.length === 0 ? [...own] : own.filter((t) => cfg.tenants.includes(t));
+}
+
 export function buildUpstreamHeaders(
   incoming: Headers,
   cfg: ProxyConfig,
   tenant: string = cfg.tenant,
 ): Headers {
+
   const out = new Headers();
   for (const name of FORWARD_REQUEST_HEADERS) {
     const value = incoming.get(name);

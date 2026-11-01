@@ -102,7 +102,7 @@
 | **能交付** | FastAPI（存活/就绪分离）+ Dockerfile + compose（Caddy 自动 HTTPS）+ Helm chart（含 PrometheusRule） |
 | **测试全离线确定性** | `pytest -q` 本机全绿，fake provider，无需 API Key、不联网；真 PG / Redis 两腿由 CI 实测 |
 
-**规模**：源码 174 个 Python 文件 / 38562 行，测试 140 个文件 / 33932 行（140 个测试文件，全离线跑）；前端 `web/` 为 Next.js 15 控制台（78 个 TS/TSX 文件）；5 份正式事件 JSON Schema；46 个 `make` 命令（另有 `help`）。
+**规模**：源码 174 个 Python 文件 / 38562 行，测试 140 个文件 / 33932 行（140 个测试文件，全离线跑）；前端 `web/` 为 Next.js 15 控制台（79 个 TS/TSX 文件）；5 份正式事件 JSON Schema；46 个 `make` 命令（另有 `help`）。
 
 ---
 
@@ -177,6 +177,17 @@ DD_WEB_API_BASE_URL=http://127.0.0.1:8000 DD_WEB_ALLOW_ANONYMOUS=1 npm run dev
 `DD_WEB_API_BASE_URL` 是服务端代理指向的后端地址。后端换了端口这里要跟着改，
 否则页面能打开但数据全空。`DD_WEB_ALLOW_ANONYMOUS=1` 只用于本地演示，生产要用反代身份
 或 `DD_WEB_BASIC_AUTH`。密钥不进浏览器，浏览器只访问 `/api/dd/*`，凭据由服务端注入。
+
+**租户切换**：默认单租户（`DD_WEB_TENANT`），顶栏徽标只读。配上允许清单就变成可切换：
+
+```bash
+DD_WEB_TENANTS=tenant-demo,tenant-alt bash tools/dev.sh start
+```
+
+顶栏徽标变成下拉，选中即写 `dd_web_tenant` cookie，由**服务端代理**照清单校验后生效——
+浏览器改不了 `X-Tenant-Id`，清单外一律 403。`tools/dev.sh` 默认就传
+`tenant-demo,tenant-alt`（`tenant-alt` 是空租户，切过去正好演示空态）；想关掉就显式
+`DD_WEB_TENANTS=` 置空。
 
 ### 跑测试
 

@@ -381,6 +381,14 @@ supervise() {
     cd web || exit 1
     export DD_WEB_API_BASE_URL="http://127.0.0.1:$PORT"
     export DD_WEB_TENANT="${DD_WEB_TENANT:-tenant-demo}"
+    # 租户切换的允许清单。**必须显式透传**：这个变量只被 web 进程读取，dev.sh
+    # 不传就等于“当地配了也不生效”，而界面上只会安静地少一个切换控件——
+    # 那种“配了没反应”最难查。留空 = 单租户模式（不变）。
+    #
+    # 默认值里带 tenant-alt 是为了让本机一上手就能演示切换：它对应
+    # `make ingest` 之外的空租户，切过去列表就该是空的——这正是空态文案要
+    # 解释的那件事。不想开就把 DD_WEB_TENANTS 显式设为空串。
+    export DD_WEB_TENANTS="${DD_WEB_TENANTS-tenant-demo,tenant-alt}"
     # 后端没设 DD_API_KEY 时无需前端带密钥；设了则从这里传。
     if [ -n "${DD_API_KEY:-}" ]; then export DD_WEB_API_KEY="$DD_API_KEY"; fi
     # 本机调试：后端无密钥时代理默认放行；设了密钥却没门禁时它失败关闭（503），

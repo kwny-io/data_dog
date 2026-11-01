@@ -1,7 +1,8 @@
 import type { Metadata } from "next";
+import { headers } from "next/headers";
 
 import { Providers, themeInitScript } from "@/lib/providers";
-import { resolveProxyConfig } from "@/lib/api/proxy";
+import { resolveIdentity, resolveProxyConfig, selectableTenants } from "@/lib/api/proxy";
 import { techInitScript } from "@/lib/tech-fields";
 import { siteOrigin } from "@/lib/site";
 import { SmoothScroll } from "@/lib/smooth-scroll";
@@ -47,11 +48,23 @@ export const metadata: Metadata = {
   },
 };
 
-export default function RootLayout({ children }: { children: React.ReactNode }) {
+export default async function RootLayout({ children }: { children: React.ReactNode }) {
   // 租户在**服务端**解析（DD_WEB_TENANT）；开了 DD_WEB_TENANTS 允许清单后，
   // 浏览器可用 cookie 在清单内选择租户（由代理执行并校验）。两个值都传给客户端：
-  // 默认值用于 SSR，允许清单用于算出**真实生效**的租户来展示。
-  const { tenant, tenants } = resolveProxyConfig();
+  // 默认值用于 SSR，可选项用于算出**真实生效**的租户来展示与提供切换。
+  //
+  // 可选项按 `selectableTenants` 算，而不是直接抛全局清单：开了可信反代身份后，
+  // 真正上限是"用户授权清单 ∩ 允许清单"，界面列出别的等于给操作员准备 403。
+  const cfg = resolveProxyConfig();
+  const h = await headers();
+  const tenants = selectableTenants(h, cfg);
+  const { tenant } = cfg;
+  // 服务端就把**生效租户**算好，而不是让客户端挂载后再读 cookie 纠正：
+  // 后者会让整页刷新先渲染服务端默认值、再跳成真实值——切换租户后刷新时
+  // 看到的正是那一闪，且脚本禁用的环境下徽标会一直指着错的租户。
+  // 判据与代理同源（`resolveIdentity`），所以界面显示的就是上游真正收到的。
+  const identity = resolveIdentity(h, cfg);
+  const effective = identity.ok ? identity.tenant : tenant;
   return (
     <html lang="zh-CN" suppressHydrationWarning>
       <head>
@@ -63,7 +76,7 @@ export default function RootLayout({ children }: { children: React.ReactNode }) 
       <body className="min-h-dvh antialiased">
         <ConsoleBackground />
         <SmoothScroll />
-        <Providers tenant={tenant} tenants={tenants}>
+        <Providers tenant={tenant} tenants={tenants} effectiveTenant={effective}>
           <AppShell>{children}</AppShell>
         </Providers>
       </body>
