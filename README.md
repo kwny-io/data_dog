@@ -102,7 +102,7 @@
 | **能交付** | FastAPI（存活/就绪分离）+ Dockerfile + compose（Caddy 自动 HTTPS）+ Helm chart（含 PrometheusRule） |
 | **测试全离线确定性** | `pytest -q` 本机全绿，fake provider，无需 API Key、不联网；真 PG / Redis 两腿由 CI 实测 |
 
-**规模**：源码 174 个 Python 文件 / 38562 行，测试 140 个文件 / 33928 行（140 个测试文件，全离线跑）；前端 `web/` 为 Next.js 15 控制台（78 个 TS/TSX 文件）；5 份正式事件 JSON Schema；46 个 `make` 命令（另有 `help`）。
+**规模**：源码 174 个 Python 文件 / 38562 行，测试 140 个文件 / 33932 行（140 个测试文件，全离线跑）；前端 `web/` 为 Next.js 15 控制台（78 个 TS/TSX 文件）；5 份正式事件 JSON Schema；46 个 `make` 命令（另有 `help`）。
 
 ---
 
@@ -123,6 +123,20 @@ data-dog test      # 交互窗：挑候选调查，一轮可连续跑多个，�
 会报 `ModuleNotFoundError`）。`data-dog test` 不用 `--all` 时需要真实终端，它会等你输入编号。
 
 ### 起服务与前端
+
+Windows 上双击根目录的 **`start.bat`** 就行：一个窗口里三块服务全起来，
+就绪后自动打开控制台。没有黑框、不用敲命令、不用开终端。
+
+窗口里是三行状态灯（后端 / 仿真 / 前端）+ 实时日志，下面四个按钮：
+启动、停止、打开控制台、打开日志目录。**关窗口不会停服务**，再双击一次
+接上正在跑的那一套。
+
+它比命令行版多做一件关键的事：**先探空端口再启动**。默认的 8000 / 8099 / 3000
+只要有一个被别的程序占着（本机 8000 常年是别的项目），`dev.sh` 会直接退出，
+双击时窗口一闪就没了，看起来像什么都没发生。启动器会自动往上找空端口
+（8000 → 8002 之类），并在日志里点名换了哪个。
+
+其余情况（无图形界面、要脚本化）用命令行：
 
 ```bash
 make dev          # 后端 + 仿真控制台 + 前端，后台守护，命令立刻返回
@@ -147,6 +161,9 @@ Windows 没装 `make` 时，用根目录的 `dev.bat`，一条命令等价。
 
 `dev.bat` 只做一件事：找到 Git for Windows 自带的 `bash.exe`。cmd / PowerShell 里的
 `bash` 会解析到 WSL，而 WSL 看不到 `D:\`。逻辑仍全在 `tools/dev.sh` 里，两边不分叉。
+
+`start.bat` 会调 `tools/launcher.py`（Tk 界面）。它不重新实现启动逻辑，
+只负责挑空端口、把 `dev.sh` 拉起来、把状态显示出来——单一事实来源仍是 `tools/dev.sh`。
 
 换端口：`PORT=8011 SIM_PORT=8099 WEB_PORT=3000 bash tools/dev.sh start`（`dev.bat` 同样认这些环境变量）。
 

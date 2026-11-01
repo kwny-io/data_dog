@@ -354,10 +354,14 @@ def test_no_private_paths_are_tracked():
     # 是可复现性的一部分，不是个人草稿。
     # `dev.bat` 同理：Windows 上 `bash` 会解析成 WSL 的 bash（看不到 D:\），
     # 一键启动必须显式找 Git for Windows 的 bash。它是产品入口，不是个人草稿。
+    # `start.bat` 是双击入口：它不转发 bash，而是拉起 tools/launcher.py 的图形界面。
+    # 之所以要一个 .bat 而不是 .py，是因为**双击 .py 会先弹出"用什么程序打开"**，
+    # 用户拿不到"一个动作就把三件套起来"。同样属于产品入口。
     allowed = {
         ".env.example",
         "scripts/verify_ci_offline.bat",
         "dev.bat",
+        "start.bat",
     }
 
     bad: list[str] = []
