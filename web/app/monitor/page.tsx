@@ -6,6 +6,7 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Button } from "@/components/ui/primitives";
 import { WarningResponse } from "@/components/WarningResponse";
 import { FleetOperations } from "@/components/FleetOperations";
+import { FleetRisk } from "@/components/FleetRisk";
 import { componentName } from "@/lib/vocabulary";
 import {
   card, detail, environment, field, get, link, post, stamp,
@@ -210,6 +211,10 @@ function Backlog() {
 export default function MonitorPage() {
   const [source, setSource] = useState("");
   const [selected, select] = useState("");
+  function focus(id: string) {
+    select(id);
+    document.getElementById("warnings")?.scrollIntoView({ behavior: "smooth" });
+  }
   return (
     <div className="space-y-5">
       <div className="flex flex-wrap items-center justify-between gap-3">
@@ -223,10 +228,9 @@ export default function MonitorPage() {
           ))}
         </div>
       </div>
-      <Quality key={source} source={source} focus={id => {
-        select(id);
-        document.getElementById("warnings")?.scrollIntoView({ behavior: "smooth" });
-      }} />
+      {source !== "live" && <FleetRisk source="simulation" focus={focus} />}
+      {source !== "simulation" && <FleetRisk source="live" focus={focus} />}
+      <Quality key={source} source={source} focus={focus} />
       <Inbox key={source + selected} source={source} selected={selected} reset={() => select("")} />
       <Backlog />
       <FleetOperations />

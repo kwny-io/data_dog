@@ -7,6 +7,7 @@ import { card, detail, field, get, link, post, stamp, type Device } from "@/lib/
 import { componentName } from "@/lib/vocabulary";
 import { Button } from "./ui/primitives";
 import { parseLog } from "./DeviceCheck";
+import { SimulationSetup } from "./SimulationSetup";
 
 type Suggestion = {
   serial: string;
@@ -158,6 +159,7 @@ function FilePreview({ serial, firmware, fill }: {
 }
 
 export function ConnectionWizard({ onSaved }: { onSaved: (id: string) => void }) {
+  const [practice, setPractice] = useState(false);
   const [draft, update] = useState<Draft>(empty);
   const [review, showReview] = useState(false);
   const [enabled, enable] = useState(false);
@@ -166,6 +168,7 @@ export function ConnectionWizard({ onSaved }: { onSaved: (id: string) => void })
   const sources = useQuery({
     queryKey: ["fleet", "setup", "sources"],
     queryFn: () => get<{ items: Suggestion[] }>("/setup/sources"),
+    enabled: !practice,
     refetchInterval: 30000,
     retry: false,
   });
@@ -212,8 +215,20 @@ export function ConnectionWizard({ onSaved }: { onSaved: (id: string) => void })
     showReview(true);
   }
   const live = draft.source === "live";
+  if (practice) return <section className={card}>
+    <SimulationSetup onSaved={onSaved} back={() => setPractice(false)} />
+  </section>;
   return (
     <section className={card}>
+      {!review && !live && (
+        <div className="flex flex-wrap items-center justify-between gap-3 border-b border-rule pb-3">
+          <div>
+            <strong>还没有真机？先试用 Go2 仿真</strong>
+            <p className="text-xs text-ink-muted">本地预览整机行走与故障样本，确认后才登记新设备。</p>
+          </div>
+          <Button onClick={() => setPractice(true)}>一键准备仿真演练</Button>
+        </div>
+      )}
       <h2 className="text-base font-semibold">
         {review ? "第 2 步 · 检查配置并登记" : "第 1 步 · 选择设备与数据源"}
       </h2>

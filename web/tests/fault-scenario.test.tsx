@@ -23,6 +23,7 @@ it("round-trips every local frame through the file importer with repeatable IDs"
   const rows = run.rows;
   expect(rows).toHaveLength(120);
   expect(JSON.parse(JSON.parse(rows[0]!.raw).payload_inline).axis_convention).toBe("standard");
+  expect(JSON.parse(JSON.parse(rows[0]!.raw).payload_inline).simulation).toBe(true);
   expect(parseLog(rows.map(r => r.raw).join("\n"), Infinity)).toEqual(rows);
   expect(rows.every(r => r.device === device.serial && r.firmware === device.firmware &&
     r.part === recipe.part && r.id.length <= 80)).toBe(true);
@@ -33,6 +34,29 @@ it("round-trips every local frame through the file importer with repeatable IDs"
   expect(createScenario(device, { ...recipe, seed: 18 }).id).not.toBe(run.id);
   expect(createScenario(device, { ...recipe, strength: 75 }).id).not.toBe(run.id);
   expect(createScenario({ ...device, firmware: "3.2" }, recipe).id).not.toBe(run.id);
+});
+
+it("synchronizes the twelve joints and IMU, injecting only the selected joint", () => {
+  const full = createScenario(device, { ...recipe, fullBody: true });
+  const single = createScenario(device, recipe);
+  expect(full.id).not.toBe(single.id);
+  expect(full.rows).toHaveLength(1440);
+  expect(parseLog(full.rows.map(r => r.raw).join("\n"), Infinity)).toEqual(full.rows);
+  expect(new Set(full.rows.map(r => r.id)).size).toBe(1440);
+  expect(full.rows.map(r => r.id).some(id => id.length > 80)).toBe(false);
+  const last = full.rows.slice(-12);
+  expect(new Set(last.map(r => r.part)).size).toBe(12);
+  expect(new Set(last.map(r => [r.time, r.roll, r.pitch, r.yaw].join("/"))).size).toBe(1);
+  expect(last.every(r => Number.isFinite(r.q) && Number.isFinite(r.roll))).toBe(true);
+  expect(last.filter(r => r.value > 85).map(r => r.part)).toEqual([recipe.part]);
+  expect(full.rows.filter(r => r.part === recipe.part).map(r => r.value))
+    .toEqual(single.rows.map(r => r.value));
+  expect(full.rows[12]?.q).not.toBe(full.rows[0]?.q);
+  expect(createScenario(device, { ...recipe, fullBody: true }).rows.at(-1)).toEqual(last.at(-1));
+  const stand = createScenario(device, { ...recipe, fullBody: true, condition: "sim_stand" });
+  expect(stand.rows[0]?.q).toBe(stand.rows[12]?.q);
+  expect(() => createScenario(device, { ...recipe, fullBody: true, normalMinutes: 90, seconds: 1 }))
+    .toThrow(/12,000/);
 });
 
 it("defines contiguous half-open label windows independently of alert thresholds", () => {
@@ -85,6 +109,10 @@ it("previews only on request and hides the generator on live devices", async () 
   await user.click(screen.getByRole("button", { name: "生成本地预览" }));
   expect(preview).toHaveBeenCalledTimes(1);
   expect(preview.mock.calls[0]?.[0][0]?.firmware).toBe(device.firmware);
+  await user.click(screen.getByLabelText(/整机仿真/));
+  await user.click(screen.getByRole("button", { name: "生成本地预览" }));
+  expect(preview.mock.calls[1]?.[0]).toHaveLength(1440);
+  expect(screen.getByText(/120 帧.*12 个关节/)).toBeInTheDocument();
   expect(screen.getByRole("button", { name: "下载 JSONL" })).toBeEnabled();
   view.rerender(<FaultScenario device={{ ...device, source: "live" }} preview={preview} />);
   expect(screen.queryByText("配置仿真故障")).toBeNull();

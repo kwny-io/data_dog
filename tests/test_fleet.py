@@ -1,6 +1,9 @@
 """Isolated fleet integration checks. No network or hardware required."""
 import json
+import shutil
+import subprocess
 import time
+from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
@@ -12,7 +15,8 @@ from data_dog.maintenance import lifetime
 from data_dog.service.app import create_app
 from data_dog.service.fleet import claim, ingest
 from data_dog.storage import repository as repo
-from data_dog.storage.db import init_db, reset_engine, session_scope
+from data_dog.storage.db import reset_engine, session_scope
+from data_dog.storage.migrations import upgrade_head
 from data_dog.stream.base import QueueSource, StreamMessage
 
 root = "/v1/fleet"
@@ -28,7 +32,7 @@ def api(tmp_path, monkeypatch):
     monkeypatch.setenv("DD_DATABASE_URL", url)
     monkeypatch.setenv("DD_INVESTIGATE_OFFLINE", "1")
     reset_engine()
-    init_db(url)
+    upgrade_head(url)
     with TestClient(create_app(), headers={"X-Tenant-Id": "local"}) as client:
         response = client.post(root+"/devices", json={"devices": [profile, dict(profile, source="live")]})
         assert response.status_code == 200, response.text
@@ -42,6 +46,80 @@ def event(i):
                 protocol_version="motor-log-v2", firmware="3.2.1", sequence=i, occurred_at=stamp,
                 received_at=stamp, component_hint=part,
                 payload_inline=json.dumps({"temperature": 92+i, "torque": -8, "q": .2}))
+
+
+@pytest.mark.parametrize("event_id,payload", [
+    ("arbitrary", {"simulation": True}),
+    ("sim1-serial-recipe-3", {"operating_condition": "sim_walk"}),
+    ("joint_motor.front_left_hip-0", {"operating_condition": "sim_walk"}),
+])
+def test_same_serial_live_device_rejects_generated_logs_atomically(api, event_id, payload):
+    live = "fleet.live.A"
+    marked = dict(event(1), event_id=event_id,
+                  payload_inline=json.dumps({"temperature": 52, **payload}))
+    result = api.post(root + "/collect", headers={"X-Device-Sn": live},
+                      json={"events": [event(0), marked]})
+    assert result.status_code == 422 and "仿真" in result.text
+    assert not api.get(root + "/devices/" + live + "/history").json()["items"]
+    assert api.post(root + "/collect", headers=headers, json={"events": [marked]}).is_success
+
+
+def test_browser_scenario_through_fleet_history_and_risk(api, tmp_path):
+    """Run the actual browser generator against the API on an isolated database."""
+    web = Path(__file__).resolve().parents[1] / "web"
+    if not shutil.which("node") or not (web / "node_modules/typescript").is_dir():
+        pytest.skip("requires Node and installed web dependencies")
+    spec = dict(profile, serial="SIM-TOUR", firmware="3.2.1", temperature=95,
+                current=15, torque=20, revision=0)
+    preview = api.post(root + "/setup/check", json=spec).json()
+    assert preview["state"] == "configured"
+    simulation = preview["id"]
+    assert api.get(root + "/devices", params={"device_id": simulation}).json()["total"] == 0
+    registered = api.post(root + "/devices", json={"devices": [spec, dict(spec, source="live")]})
+    assert registered.json()["items"][0]["revision"] == 1
+    assert api.post(root + "/devices", json={"devices": [spec]}).status_code == 409
+    upload = {"X-Device-Sn": simulation}
+    js = """
+      const ts = require('typescript'), fs = require('fs'), path = require('path');
+      for (const name of ['telemetry-replay', 'fault-scenario']) {
+        const file = name + '.ts';
+        const src = fs.readFileSync('lib/' + file, 'utf8');
+        const out = ts.transpileModule(src, {fileName: file, compilerOptions: {
+          module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022
+        }}).outputText;
+        fs.writeFileSync(path.join(process.argv[1], name + '.js'), out);
+      }
+      const {createScenario} = require(path.join(process.argv[1], 'fault-scenario.js'));
+      const run = createScenario({serial:'SIM-TOUR',source:'simulation',channel:'file',firmware:'3.2.1'},
+        {fullBody:true, mode:'friction', part:'joint_motor.front_left_knee', condition:'sim_walk',
+         start:Date.now()-120000, normalMinutes:1, injectionMinutes:1, seconds:5, seed:17, strength:100});
+      process.stdout.write(JSON.stringify(run.rows.map(r => JSON.parse(r.raw))));
+    """
+    output = subprocess.run(["node", "-e", js, str(tmp_path)], cwd=web, capture_output=True,
+                            text=True, check=True, timeout=40)
+    rows = json.loads(output.stdout)
+    assert len(rows) == 288
+    for i in range(0, len(rows), 96):
+        batch = {"events": rows[i:i+96]}
+        reply = api.post(root + "/collect", headers=upload, json=batch)
+        assert reply.is_success and reply.json()["accepted"] == 96, reply.text
+    assert api.post(root + "/collect", headers=upload, json=batch).json()["duplicates"] == 96
+    path = root + "/devices/" + simulation
+    check = api.get(path + "/connection").json()
+    assert check["state"] == "imported" and len(check["samples"]) == 12
+    history = api.get(path + "/history", params={"limit": 12}).json()["items"]
+    assert len({r["component_ref"] for r in history}) == 12
+    assert all({"q", "roll", "pitch", "yaw"} <= set(r["metrics"]) for r in history)
+    devices = api.get(root + "/monitor", params={"source": "simulation"}).json()["items"]
+    monitor = next(d["monitor"] for d in devices if d["device"]["id"] == simulation)
+    assert monitor["quality"]["coverage"] == 100 and monitor["quality"]["replayed"]
+    assert not monitor["quality"]["fresh"] and monitor["score"] is not None
+    risks = api.get(root + "/monitor/risks?source=simulation").json()["items"]
+    assert len(risks) == 1 and risks[0]["replay"] > 0 and risks[0]["live"] == 0
+    assert {row["component"] for row in risks[0]["clues"]} == {"joint_motor.front_left_knee"}
+    assert not api.get(root + "/monitor/risks?source=live").json()["items"]
+    assert api.post(root + "/collect", headers={"X-Device-Sn": "fleet.live.SIM-TOUR"},
+                    json=batch).status_code == 422
 
 
 def test_single_joint_simulation_carries_axis_convention(api):

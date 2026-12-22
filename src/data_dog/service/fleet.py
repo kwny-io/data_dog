@@ -128,6 +128,15 @@ def _validate(row: FleetDevice, raw: dict[str, Any]) -> dict[str, float]:
     condition = payload.get("operating_condition", "")
     if not isinstance(condition, str) or len(condition) > 40 or "\x00" in condition:
         raise HTTPException(422, "工况须为最多 40 个字符的文本")
+    # Old browser exports used only the serial number, which can also be live.
+    legacy_sample = (
+        condition in {"sim_stand", "sim_walk", "sim_load"}
+        and (raw["event_id"].startswith(("sim1-", "sim12v1-"))
+             or (condition == "sim_walk" and raw["event_id"].startswith(raw["component_hint"] + "-")
+                 and raw["event_id"].rsplit("-", 1)[-1].isdigit()))
+    )
+    if row.source == "live" and (payload.get("simulation") is True or legacy_sample):
+        raise HTTPException(422, "检测到仿真日志，整批未写入。请改用仿真设备。")
     out: dict[str, float] = {}
     if "axis_convention" in payload:
         convention = payload["axis_convention"]

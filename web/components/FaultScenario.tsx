@@ -28,17 +28,19 @@ function download(run: Scenario) {
 
 function Preview({ run }: { run: Scenario }) {
   const { config: c, rows, injectionStart, end, faultAt } = run;
+  const target = rows.filter(r => r.part === c.part);
   return (
     <div className="space-y-2 rounded border border-rule p-3 text-sm">
       <p className="break-all">
         上次生成 · {run.id} · {modes[c.mode]} · {c.part} · {c.condition} · {rows.length} 条
       </p>
+      {c.fullBody && <p>{target.length} 帧 · 12 个关节同步采样 · 下方展示所选部件的趋势</p>}
       <p>种子 {c.seed} · 每 {c.seconds} 秒采样 · 强度 {c.strength}% ·
         正常 {c.normalMinutes} 分钟 · 注入 {c.injectionMinutes} 分钟</p>
       <div className="grid gap-2 sm:grid-cols-3">
         {([["value", "温度", "°C"], ["current", "电流", "A"], ["torque", "扭矩", "N·m"]] as const)
           .map(([key, name, unit]) => {
-            const series = rows.map(r => r[key]!);
+            const series = target.map(r => r[key]!);
             const low = Math.min(...series), high = Math.max(...series);
             const span = Math.max(2, high - low);
             const boundary = 240 * (injectionStart - c.start) / (end - c.start);
@@ -83,7 +85,7 @@ function Generator({ device, preview }: Props) {
       (Math.floor(Date.now() / minute) - normalMinutes - injectionMinutes) * minute;
     try {
       const run = createScenario(device, {
-        mode, start: from, normalMinutes, injectionMinutes,
+        mode, start: from, normalMinutes, injectionMinutes, fullBody: form.has("fullBody"),
         condition: form.get("condition") as ScenarioConfig["condition"],
         part: String(form.get("part")), seconds: number("seconds"),
         strength: number("strength"), seed: number("seed"),
@@ -101,8 +103,12 @@ function Generator({ device, preview }: Props) {
     <details className="my-3 rounded border border-rule p-3">
       <summary className="cursor-pointer font-medium">配置仿真故障</summary>
       <form onSubmit={generate} className="my-3 space-y-3">
-        <p>仅在本地生成 {device.serial} · 固件 {device.firmware} 的单部件日志。
+        <p>仅在本地生成 {device.serial} · 固件 {device.firmware} 的仿真日志。
           生成后会替换待导入的预览，写入和标注需分别确认。</p>
+        <label className="flex items-center gap-2">
+          <input type="checkbox" name="fullBody" />
+          整机仿真 · 同步生成 12 个关节和机身姿态，仅向所选部件注入故障
+        </label>
         <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
           <label>场景<select className={field} value={mode}
             onChange={e => setMode(e.target.value as ScenarioConfig["mode"])}>

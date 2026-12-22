@@ -5,16 +5,15 @@ import { Button, Panel, SkeletonRows } from "@/components/ui/primitives";
 import { useForecasts, useRuns } from "@/lib/api/queries";
 import type { ForecastOverview, InvestigationRun } from "@/lib/api/types";
 import { componentName } from "@/lib/vocabulary";
-import { duration, runCost, runStats } from "@/lib/run-stats";
+import { duration, runStats } from "@/lib/run-stats";
+import { useTenant } from "@/lib/providers";
+import { CostBreakdown, PricingDemo, costs, dollars, logPrice, modelName, usePrices } from "./InvestigationPricing";
 
-const dollars = (n: number | null) => (n == null ? "—" : "$" + n.toFixed(6));
 const date = (seconds: number) =>
   new Date(seconds * 1000).toLocaleString("zh-CN", { hour12: false });
 const status = { succeeded: "完成", failed: "失败", cancelled: "取消" };
 const cell = "px-4 py-3 text-left whitespace-nowrap";
 const muted = "text-xs text-ink-muted";
-const inputClass =
-  "ml-2 w-28 rounded-md border border-rule-strong bg-panel px-2 py-1 text-sm text-ink";
 
 function Stat({ label, value, note }: { label: string; value: string; note: string }) {
   return (
@@ -28,8 +27,10 @@ function Stat({ label, value, note }: { label: string; value: string; note: stri
 
 export function InvestigationBoard() {
   const query = useRuns();
+  const { tenant } = useTenant();
   return (
     <RunPanel
+      tenant={tenant}
       rows={query.data?.items ?? []}
       pending={query.isPending}
       error={query.isError}
@@ -42,21 +43,23 @@ export function InvestigationBoard() {
   );
 }
 
-export function RunPanel({
-  rows,
-  pending,
-  error,
-  actions,
-}: {
+type RunProps = {
+  tenant?: string;
   rows: InvestigationRun[];
   pending?: boolean;
   error?: boolean;
   actions?: React.ReactNode;
-}) {
-  const [input, setInput] = useState("");
-  const [output, setOutput] = useState("");
+};
+
+export function RunPanel(props: RunProps) {
+  return <TenantRuns key={props.tenant} {...props} />;
+}
+
+function TenantRuns({ rows, pending, error, actions, tenant = "" }: RunProps) {
+  const { editor, estimate, hasTrial } = usePrices(tenant, rows);
   const [page, setPage] = useState(0);
-  const stats = runStats(rows, input, output);
+  const stats = runStats(rows, "", "");
+  const trial = costs(rows, estimate);
   const offset = Math.min(page, Math.max(0, Math.ceil(rows.length / 5) - 1)) * 5;
   return (
     <Panel
@@ -76,7 +79,7 @@ export function RunPanel({
         </p>
       ) : (
         <div className="space-y-4 p-4">
-          <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-5">
+          <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-3">
             <Stat
               label="成功调查"
               value={String(stats.count)}
@@ -102,52 +105,18 @@ export function RunPanel({
               note={`${stats.metered} 条有用量`}
             />
             <Stat
-              label={input || output ? "单次费用试算均值" : "单次费用估算均值"}
+              label="单次日志费用均值"
               value={dollars(stats.meanCost)}
-              note={`${stats.priced} 条可估价 · 美元`}
+              note={`${stats.priced} 条有日志费用 · 美元`}
+            />
+            <Stat
+              label="单次费用试算均值"
+              value={dollars(trial.mean)}
+              note={hasTrial ? `${trial.priced} 条可试算 · 美元` : "请为模型填写输入和输出单价"}
             />
           </div>
-          <details className="text-sm">
-            <summary className="text-primary cursor-pointer">
-              按模型单价试算费用（美元 / 百万 Token）
-            </summary>
-            <div className="mt-3 flex flex-wrap items-center gap-3">
-              <label>
-                输入单价
-                <input
-                  className={inputClass}
-                  type="number"
-                  min="0"
-                  step="any"
-                  value={input}
-                  onChange={(e) => setInput(e.target.value)}
-                />
-              </label>
-              <label>
-                输出单价
-                <input
-                  className={inputClass}
-                  type="number"
-                  min="0"
-                  step="any"
-                  value={output}
-                  onChange={(e) => setOutput(e.target.value)}
-                />
-              </label>
-              <Button
-                size="sm"
-                onClick={() => {
-                  setInput("");
-                  setOutput("");
-                }}
-              >
-                清空
-              </Button>
-            </div>
-            <p className="text-ink-muted mt-2 text-xs">
-              填齐后将同一组单价应用于所有有输入和输出用量的记录，仅在本页试算。未计缓存折扣等差异，实际费用以账单为准。
-            </p>
-          </details>
+          {editor}
+          <CostBreakdown rows={rows} estimate={estimate} />
           <div className="overflow-x-auto">
             <table className="w-full text-sm tabular-nums">
               <thead className={muted}>
@@ -155,11 +124,13 @@ export function RunPanel({
                   {[
                     "记录时间",
                     "候选事件",
+                    "模型",
                     "状态",
                     "整次调查",
                     "模型调用",
-                    "Token",
-                    "费用估算",
+                    "Token 总数",
+                    "日志费用",
+                    "本地试算",
                   ].map((t) => (
                     <th key={t} className={cell}>
                       {t}
@@ -170,10 +141,11 @@ export function RunPanel({
               <tbody>
                 {rows.slice(offset, offset + 5).map((r) => (
                   <tr className="border-rule border-t" key={r.run_id}>
-                    <td className={cell}>{date(r.created_at)}</td>
+                    <td className={cell}>{r.created_at > 0 ? date(r.created_at) : "—"}</td>
                     <td className={cell} title={r.run_id}>
                       {r.candidate_id}
                     </td>
+                    <td className={cell}>{modelName(r) || "未记录模型"}</td>
                     <td className={cell}>{status[r.status]}</td>
                     <td className={cell}>
                       {r.usage.phases_ms ? (
@@ -198,18 +170,20 @@ export function RunPanel({
                     </td>
                     <td className={cell}>{duration(r.usage.duration_ms)}</td>
                     <td className={cell}>
-                      {r.usage.total_tokens
+                      {r.usage.total_tokens && r.usage.total_tokens > 0
                         ? r.usage.total_tokens.toLocaleString("zh-CN")
                         : "—"}
+                      <div className={muted}>输入 {r.usage.prompt_tokens ?? "—"} · 输出 {r.usage.completion_tokens ?? "—"}</div>
                     </td>
-                    <td className={cell}>{dollars(runCost(r, input, output))}</td>
+                    <td className={cell}>{dollars(logPrice(r))}</td>
+                    <td className={cell}>{dollars(estimate(r))}</td>
                   </tr>
                 ))}
               </tbody>
             </table>
           </div>
           <div className="flex flex-wrap items-center justify-between gap-2">
-            <p className={muted}>缺少耗时、用量或单价时显示 —，不计入对应均值。</p>
+            <p className={muted}>缺少耗时、用量或单价时显示 —，不计入对应均值。日志费用仅展示有用量且明确标记为非估算的金额。</p>
             <div className="flex items-center gap-2 text-xs">
               <Button
                 size="sm"
@@ -230,6 +204,7 @@ export function RunPanel({
           </div>
         </div>
       )}
+      <PricingDemo />
     </Panel>
   );
 }

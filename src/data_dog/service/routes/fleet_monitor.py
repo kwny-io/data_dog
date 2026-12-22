@@ -25,6 +25,7 @@ from ..fleet_monitor import (
     public_warning,
     unread_warning,
 )
+from ..fleet_risk import risk_page
 from ..fleet_stream import POLL_SECONDS, Snapshot, Subscription, stream_hub
 from ..fleet_stream_limits import Lease, make_lease, unavailable
 from .fleet import _summary
@@ -47,6 +48,14 @@ def fleet_quality(tenant: str = Depends(require_tenant), source: str = "",
                 "items": [{"device": describe(device),
                            "monitor": describe_monitor(device, checkpoint)}
                           for device, checkpoint in rows]}
+
+
+@router.get("/monitor/risks")
+def risks(tenant: str = Depends(require_tenant), source: Literal["simulation", "live"] = "simulation",
+          days: int = Query(7, ge=1, le=90), offset: int = Query(0, ge=0),
+          limit: int = Query(10, ge=1, le=50)):
+    with session_scope(tenant_id=tenant) as s:
+        return risk_page(s, tenant, source, time.time(), days, offset, limit)
 
 
 @router.get("/warnings")
