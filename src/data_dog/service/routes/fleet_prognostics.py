@@ -11,6 +11,7 @@ from sqlalchemy import and_, or_
 from sqlalchemy.orm import Session
 
 from ...data_plane.candidate import _parse_time
+from ...fleet_backtest import evaluate
 from ...prognostics import (
     BUCKET_S,
     RECENT,
@@ -29,6 +30,7 @@ from ..fleet_monitor import CLOCK_TOLERANCE, FRESH_SECONDS
 
 router = APIRouter(prefix="/v1/fleet", tags=["fleet"])
 LOOKBACK = 4096
+BACKTEST_LIMIT = 50
 
 
 def _position(component: str, convention: str) -> str:
@@ -47,6 +49,34 @@ def _aliases(position: str) -> set[str]:
     if position.startswith("joint_motor.") and position.endswith("_knee"):
         parts.add(position.removesuffix("_knee") + "_calf")
     return parts
+
+
+@router.get("/devices/{key}/prognostics/backtest")
+def backtest(key: str, tenant: str = Depends(require_tenant),
+             component: str = Query("", max_length=120)):
+    now = time.time()
+    with session_scope(tenant_id=tenant) as s:
+        device = get_device(s, tenant, key)
+        c = PartCycle
+        q = s.query(c).filter(c.tenant_id == tenant, c.device_id == key, c.outcome == "failure",
+                              c.hours > 0, c.ended >= c.installed, c.ended <= now, c.updated <= now)
+        if component:
+            q = q.filter(c.component == component)
+        targets = q.order_by(c.ended.desc(), c.cycle_id).limit(BACKTEST_LIMIT + 1).all()
+        selected = targets[:BACKTEST_LIMIT]
+        # Use only immutable identifiers and timestamped history for training. A
+        # later closure must not decide whether a peer is in an earlier risk set.
+        parts: set[str] = set()
+        for target in selected:
+            for naming in ("legacy", "standard"):
+                parts.update(_aliases(_position(target.component, naming)))
+        peers = (s.query(c.cycle_id, c.serial, c.component, c.details["history"])
+                 .join(FleetDevice, and_(FleetDevice.tenant_id == c.tenant_id,
+                                         FleetDevice.device_id == c.device_id))
+                 .filter(c.tenant_id == tenant, FleetDevice.source == device.source,
+                         c.component.in_(parts)).yield_per(250))
+        return {"ok": True, "source": device.source, "limit": BACKTEST_LIMIT,
+                "limited": len(targets) > BACKTEST_LIMIT, **evaluate(selected, peers, _position)}
 
 
 def _cohort(s: Session, device: FleetDevice, component: str, current: PartCycle | None,

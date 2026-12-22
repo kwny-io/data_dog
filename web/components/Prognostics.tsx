@@ -161,6 +161,94 @@ function LifeEstimate({ result: r }: { result: Prognosis }) {
   );
 }
 
+const reasons = {
+  no_snapshot: "失效前未存档安装或工时记录",
+  incomplete: "当时的型号、负载或关节位置未确认",
+  invalid_meter: "历史工时超过失效工时",
+  insufficient: "当时可比样本或失效数不足",
+  unidentified: "可观测区间未支持中位寿命",
+  scored: "已评分",
+};
+type Evaluation = {
+  total: number;
+  scored: number;
+  limited: boolean;
+  mae_h: number | null;
+  rmse_h: number | null;
+  bias_h: number | null;
+  items: {
+    cycle_id: string;
+    component: string;
+    status: keyof typeof reasons;
+    cutoff: number | null;
+    age_h: number | null;
+    predicted_h: number | null;
+    actual_h: number | null;
+    eligible: number;
+    eligible_failures: number;
+    part_model?: string;
+    load_class?: keyof typeof loadLabels;
+    axis?: string;
+  }[];
+};
+
+function Backtest({ device }: { device: Device }) {
+  const query = useQuery({
+    queryKey: ["fleet", "prognostics", device.id, "backtest"],
+    queryFn: () => get<Evaluation>("/devices/" + encodeURIComponent(device.id) + "/prognostics/backtest"),
+    enabled: false,
+    retry: false,
+  });
+  const data = query.isError || !query.isFetchedAfterMount ? undefined : query.data;
+  return (
+    <section className="space-y-2 border-t border-rule pt-3">
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <h3 className="font-semibold">历史剩余寿命回测</h3>
+        <Button size="sm" disabled={query.isFetching} onClick={() => void query.refetch()}>
+          {query.isFetching ? "正在回测…" : "回测本机失效周期"}
+        </Button>
+      </div>
+      <p className="text-xs text-ink-muted">
+        覆盖本机各部位最近 50 个确认失效周期。以失效前首次资料完整的存档为预测点，
+        仅采用当时已登记的同类周期。其他设备可提供参考样本。上方工况和部件选择不影响回测。
+      </p>
+      {query.error && <p role="alert">{query.error.message}</p>}
+      {data && !query.isFetching && <>
+        <p>已评分 {data.scored} / {data.total} 个失效周期{data.limited && " · 仅展示最近 50 个周期"}</p>
+        {data.scored ? (
+          <>
+            <div className="flex flex-wrap gap-x-4 gap-y-1 font-medium tabular-nums">
+              <span>平均绝对误差 {decimal(data.mae_h)} h</span>
+              <span>均方根误差 {decimal(data.rmse_h)} h</span>
+              <span>平均偏差 {decimal(data.bias_h)} h</span>
+            </div>
+            <p className="text-xs text-ink-muted">
+              偏差为预测减实际，正值表示高估寿命。误差仅针对已评分的失效件，不能代表在用件表现。
+            </p>
+          </>
+        ) : <p>暂无可评分的失效周期。请在部件运行期间及时登记型号、负载与工时。</p>}
+        {!!data.items.length && (
+          <details>
+            <summary className="cursor-pointer">查看预测依据和未评分原因</summary>
+            {data.items.map(row => (
+              <article className="mt-2 space-y-1 break-all border-t border-rule pt-2" key={row.cycle_id}>
+                <p>{componentName(row.axis || row.component)} · {row.cycle_id} · {reasons[row.status]}</p>
+                {row.cutoff != null && <>
+                  <p className="text-xs text-ink-muted">
+                    {stamp(row.cutoff)} · {row.part_model} {row.load_class && loadLabels[row.load_class]}
+                    {" · "}工时 {decimal(row.age_h)} h · 超过该时长 {row.eligible} 个，其中失效 {row.eligible_failures} 个
+                  </p>
+                  <p>预测 {decimal(row.predicted_h)} h · 实际 {decimal(row.actual_h)} h</p>
+                </>}
+              </article>
+            ))}
+          </details>
+        )}
+      </>}
+    </section>
+  );
+}
+
 export function Prognostics({ device }: { device: Device }) {
   return <Panel key={device.id + "/" + device.revision} device={device} />;
 }
@@ -239,6 +327,7 @@ function Panel({ device }: { device: Device }) {
           ) : <p>当前分析未产生额外维护建议。</p>}
         </>
       )}
+      <Backtest device={device} />
     </details>
   );
 }

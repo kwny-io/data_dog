@@ -46,7 +46,13 @@ class FleetSpool:
         directory.mkdir(mode=0o700, parents=True, exist_ok=True)
         self.limit = max(1, int(os.getenv("DD_FLEET_SPOOL_MIB", "512"))) * 1024 * 1024
         self._lock = threading.Lock()
-        self._db = sqlite3.connect(directory / "queue.sqlite3", timeout=1, check_same_thread=False)
+        self.path = directory / "queue.sqlite3"
+        self._db = sqlite3.connect(self.path, timeout=1, check_same_thread=False)
+        if self._db.execute(
+            "SELECT 1 FROM sqlite_master WHERE name='mirror_snapshot'"
+        ).fetchone():
+            self._db.close()
+            raise ValueError("镜像仅用于只读交接，请配置独立的本机队列目录")
         # Exclusive mode prevents two concurrent uploaders using one logical node ID.
         self._db.execute("PRAGMA locking_mode=EXCLUSIVE")
         self._db.execute("PRAGMA journal_mode=DELETE")
@@ -115,6 +121,22 @@ class FleetSpool:
 
     def _usage(self) -> int:
         return self._db.execute("SELECT coalesce(sum(charged),0) FROM counters").fetchone()[0]
+
+    def snapshot(self, local: sqlite3.Connection) -> tuple[str, int, float]:
+        """Hold the spool mutex only during a local SQLite backup, never remote I/O."""
+        with self._lock:
+            with self._db:
+                self._db.execute(
+                    "CREATE TABLE IF NOT EXISTS mirror_sequence "
+                    "(singleton INTEGER PRIMARY KEY CHECK(singleton=1), seq INTEGER NOT NULL)")
+                self._db.execute("INSERT OR IGNORE INTO mirror_sequence VALUES(1,0)")
+                self._db.execute("UPDATE mirror_sequence SET seq=seq+1")
+            generation, sequence = self._db.execute(
+                "SELECT generation,seq FROM spool_identity CROSS JOIN mirror_sequence"
+            ).fetchone()
+            captured = time.time()
+            self._db.backup(local)
+        return generation, sequence, captured
 
     def turn(self) -> tuple[int, int]:
         """Freeze the cutoff between live samples and previous uploads."""

@@ -9,6 +9,7 @@ type Warnings = { active: number; urgent: number; unacknowledged: number };
 type Queue = Warnings & {
   collector_image?: string;
   collector_version?: string;
+  mirror?: { state: string; last_success: number; bytes: number; failures: number } | null;
   handoff?: { from: string; state: string; copied: number; skipped: number } | null;
   id: string;
   online: boolean;
@@ -51,8 +52,13 @@ function size(bytes: number) {
 }
 
 const transferStates: Record<string, string> = {
+  stale: "备份时间异常或已过期",
   waiting: "等待设备租约", source_online: "源队列仍在线", unavailable: "源队列不可用",
   copying: "正在交接", capacity: "等待缓存空间", idle: "本轮无需复制", same_node: "源与目标相同",
+};
+
+const mirrorStates: Record<string, string> = {
+  waiting: "等待首次备份", copying: "正在复制", ready: "已就绪", failed: "失败", conflict: "节点冲突",
 };
 
 function QueueList({ data }: { data: Overview }) {
@@ -104,6 +110,11 @@ function QueueList({ data }: { data: Overview }) {
               <p className="text-xs text-ink-muted">紧急 {n.urgent} · 待确认 {n.unacknowledged}</p>
             </div>
           </div>
+          {n.mirror && <p className="break-all text-xs">
+            队列备份 · {mirrorStates[n.mirror.state] ?? "状态未知"} · {n.mirror.last_success
+              ? "上次成功 " + stamp(n.mirror.last_success) + " · " + size(n.mirror.bytes)
+              : "暂无成功记录"} · 累计失败 {n.mirror.failures} 次
+          </p>}
           {n.handoff && <p className="break-all text-xs">
             旧队列 {n.handoff.from} · {transferStates[n.handoff.state] ?? n.handoff.state}
             {" · "}本次启动已复制 {n.handoff.copied} 条 · 跳过 {n.handoff.skipped} 条

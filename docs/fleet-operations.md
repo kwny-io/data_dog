@@ -18,7 +18,37 @@
 | `DD_OPS_TOKEN` | 服务端启用的独立运维令牌。未启用运维端点时删除请求返回 404 |
 | `DD_API_KEY` | 服务启用 API 鉴权时使用当前租户有效的 API 密钥 |
 
-清理只删除 `fleet_minutes` 中确认过的汇总，保留原始遥测、预警、工单以及其他来源和租户的数据。操作不可撤销。迟到的采样可能再次产生同一分钟的汇总。这里的保留天数仅对本次操作生效，未启用定时清理。
+清理只删除 `fleet_minutes` 中确认过的汇总，保留原始遥测、预警、工单以及其他来源和租户的数据。操作不可撤销。迟到的采样可能再次产生同一分钟的汇总。手动操作中的保留天数仅对本次操作生效。
+
+## 定时清理分钟汇总
+
+先迁移到 `cd34bb579ae2`，确认已备份。运维机使用有该租户数据库权限的账号，显式设置 `DD_DATABASE_URL`。下面的命令仅预览，返回过期总量、截止时间和对应的确认短语。
+
+```sh
+python -m data_dog.fleet_retention --tenant site-a --source simulation --keep-days 30 --batch-size 200 --max-batches 5
+```
+
+确认数据库和范围后，在原命令末尾同时加上 `--apply --confirm site-a:simulation:30:200:5` 才会执行。确认短语绑定租户、来源、保留天数、每批上限、最多批次。它是可复用的策略确认，授权来自数据库账号。每次按运行时间重新计算截止分钟。每批 1 至 200 条，每次 1 至 100 批。每个非空批次与 `fleet.minutes.scheduled` 审计在同一事务提交。发生冲突或写审计失败会回滚当前批，已提交的批次仍生效。
+
+在共享 PostgreSQL 的 Helm 部署中，以下配置每小时第 13 分钟执行一次预览。默认不创建任务。
+
+```yaml
+fleetRetention:
+  enabled: true
+  tenant: site-a
+  source: simulation
+  schedule: "13 * * * *"
+  keepDays: 30
+  batchSize: 200
+  maxBatches: 5
+  apply: false
+```
+
+查看 Job 日志确认预览结果。需要自动删除时，将 `apply` 改为 `true` 并设置 `confirm` 为预览结果中的 `confirmation`。同一 CronJob 禁止重叠，失败不自动重试。每个租户与来源只保留一个调度者，多个独立调度者会分别消耗批次额度。设置 `enabled: false` 并更新发布可停止后续调度，已启动的任务仍会执行。该任务独立于原始遥测的 `retention` 策略。
+
+## 队列备份状态
+
+配置独立卷后，监测页显示队列备份状态、最近一次成功的时间、文件大小与进程累计失败次数。失败或同名冲突会触发采集告警。恢复时遇到时钟异常或过期备份会提示复核。详见[离线备份与交接](fleet-buffer.md)。
 
 ## 接口
 

@@ -61,6 +61,13 @@ class Handoff:
                 "SELECT scope,generation FROM spool_identity WHERE singleton=1").fetchone()
             if not identity or identity[0] != scope or not identity[1]:
                 raise ValueError("无法确认源队列归属")
+            if source.execute(
+                "SELECT 1 FROM sqlite_master WHERE name='mirror_snapshot'"
+            ).fetchone():
+                captured = source.execute("SELECT captured FROM mirror_snapshot").fetchone()[0]
+                max_age = int(os.getenv("DD_FLEET_HANDOFF_MAX_AGE_S", "86400"))
+                if max_age <= 0 or not -60 <= time.time() - captured <= max_age:
+                    return "stale"
             with session_scope(tenant_id=tenant) as s:
                 recent = s.query(FleetNode).filter(
                     FleetNode.tenant_id == tenant,

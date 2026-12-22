@@ -149,6 +149,7 @@ class FleetWarning(Base):
 
 class FleetMinute(Base):
     __tablename__ = "fleet_minutes"
+    __table_args__ = (Index("ix_fleet_minutes_expiry", "tenant_id", "minute", "device_id"),)
     tenant_id: Mapped[str] = mapped_column(String(80), primary_key=True)
     device_id: Mapped[str] = mapped_column(String(80), primary_key=True)
     minute: Mapped[int] = mapped_column(BigInteger, primary_key=True)

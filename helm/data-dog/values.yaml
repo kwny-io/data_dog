@@ -206,6 +206,18 @@ partition:
   backoffLimit: 3
   resources: {}
 
+# ---- 分租户清理分钟汇总，默认不创建任务，开启后默认只预览 ----
+fleetRetention:
+  enabled: false
+  tenant: ""
+  source: ""
+  schedule: "13 * * * *"
+  keepDays: 30
+  batchSize: 200
+  maxBatches: 5
+  apply: false
+  confirm: ""
+
 # ---- 单租户 MQTT 设备采集，使用共享 PostgreSQL 与外部状态后端 ----
 # 镜像需包含 mqtt 可选依赖。使用独立于 stream 消费者的主题范围。
 fleet:

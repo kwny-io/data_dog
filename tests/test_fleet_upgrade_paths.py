@@ -39,6 +39,8 @@ def test_join_fleet_and_trace_preserves_data(tmp_path, origin):
             123, 456 if origin == "c4d5e6f7a8b9" else 123)
         tables = {r[0] for r in db.execute("SELECT name FROM sqlite_master WHERE type='table'")}
         assert {"fleet_labels", "fleet_devices", "fleet_minutes", "part_cycles"} <= tables
+        assert [r[2] for r in db.execute("PRAGMA index_info(ix_fleet_minutes_expiry)")] == [
+            "tenant_id", "minute", "device_id"]
         columns = {r[1] for r in db.execute("PRAGMA table_info(investigation_run_log)")}
         assert {"trace_id", "request_id"} <= columns
         index_name = "ix_telemetry_component_cursor"

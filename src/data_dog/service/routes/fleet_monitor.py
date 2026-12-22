@@ -6,10 +6,12 @@ import json
 import time
 from typing import Any, Literal
 
+from anyio import CancelScope
 from fastapi import APIRouter, Depends, HTTPException, Query, Request
 from fastapi.responses import StreamingResponse
 from sqlalchemy import and_, func, select, union_all
 from sqlalchemy.sql.selectable import CompoundSelect, Select
+from starlette.concurrency import run_in_threadpool
 from starlette.types import Receive, Scope, Send
 
 from ...storage.db import session_scope
@@ -24,6 +26,7 @@ from ..fleet_monitor import (
     unread_warning,
 )
 from ..fleet_stream import POLL_SECONDS, Snapshot, Subscription, stream_hub
+from ..fleet_stream_limits import Lease, make_lease, unavailable
 from .fleet import _summary
 
 router = APIRouter(prefix="/v1/fleet", tags=["fleet"])
@@ -153,9 +156,19 @@ def _packet(tenant: str, key: str, previous: Snapshot | None, refresh: bool) -> 
     return Snapshot(version, frozenset(f["event_id"] for f in frames), health, initial, delta)
 
 
+async def _release(subscription: Subscription, lease: Lease | None) -> None:
+    if subscription.closed:
+        return
+    subscription.close()
+    if lease is not None:
+        with CancelScope(shield=True):
+            await run_in_threadpool(lease.release)
+
+
 class _StreamResponse(StreamingResponse):
-    def __init__(self, subscription: Subscription, request: Request, first: str):
+    def __init__(self, subscription: Subscription, request: Request, first: str, lease: Lease | None):
         self.subscription = subscription
+        self.lease = lease
         super().__init__(self._messages(request, first), media_type="text/event-stream",
                          headers={"Cache-Control": "no-store, no-transform",
                                   "X-Accel-Buffering": "no"})
@@ -163,29 +176,37 @@ class _StreamResponse(StreamingResponse):
     async def _messages(self, request: Request, packet: str | None):
         try:
             while not await request.is_disconnected():
+                if self.lease is not None and not await self.lease.ensure():
+                    return
                 if packet is not None:
                     yield packet
                 await asyncio.sleep(POLL_SECONDS)
                 packet = await self.subscription.poll(_packet)
         finally:
-            self.subscription.close()
+            await _release(self.subscription, self.lease)
 
     async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
         # ASGI may cancel during response.start or send, outside the generator.
         try:
             await super().__call__(scope, receive, send)
         finally:
-            self.subscription.close()
+            await _release(self.subscription, self.lease)
 
 
 @router.get("/devices/{key}/stream")
 async def stream(key: str, request: Request, tenant: str = Depends(require_tenant)):
     subscription = stream_hub().subscribe(tenant, key)
+    lease = None
     try:
+        lease = make_lease(tenant, key)
+        if lease is not None:
+            await run_in_threadpool(lease.acquire)
         first = await subscription.poll(_packet)
         assert first is not None
-        return _StreamResponse(subscription, request, first)
+        if lease is not None and not await lease.ensure():
+            raise unavailable()
+        return _StreamResponse(subscription, request, first, lease)
     except BaseException:
         # Preserve 404/429 before headers are sent and release on initial cancellation.
-        subscription.close()
+        await _release(subscription, lease)
         raise

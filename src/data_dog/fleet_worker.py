@@ -17,6 +17,7 @@ from typing import Any
 from fastapi import HTTPException
 
 from .fleet_handoff import Handoff
+from .fleet_mirror import FleetMirror
 from .fleet_release import release_info
 from .fleet_spool import FleetSpool, Pending
 from .go2_sim.dds_bridge import _SLOT_OF_JOINT
@@ -119,6 +120,7 @@ class Collector:
         self.spool_id = spool_id or node
         self.spool = FleetSpool(tenant, self.spool_id)
         self.handoff = Handoff(self.spool, node)
+        self.mirror = FleetMirror(self.spool)
         self.waiting_for_lease: list[str] = []
         self._capture_lock = threading.Lock()
         self._poll_failures: dict[str, str] = {}
@@ -171,7 +173,7 @@ class Collector:
         stats = self.spool.status()
         with self._capture_lock:
             return {
-                **release_info(), "handoff": self.handoff.status(),
+                **release_info(), "handoff": self.handoff.status(), "mirror": self.mirror.status(),
                 **stats, "spool_id": self.spool_id, "diagnostics": self.diagnostics,
                 "waiting_for_lease": list(self.waiting_for_lease),
                 "devices": list(self.sources), "errors": {**self.errors, **self._disk_errors},
@@ -349,6 +351,11 @@ class Collector:
         online = False
         capture = threading.Thread(target=self._capture_loop, name="fleet-spool", daemon=True)
         capture.start()
+        mirror = None
+        if self.mirror.root:
+            mirror = threading.Thread(target=self.mirror.run, args=(self._stop,),
+                                      name="fleet-mirror", daemon=True)
+            mirror.start()
         try:
             while True:
                 if time.monotonic() >= next_sync:
@@ -371,6 +378,8 @@ class Collector:
         finally:
             self._stop.set()
             capture.join()
+            if mirror:
+                mirror.join(timeout=2)
             for key in list(self.sources):
                 self.drop(key)
             try:

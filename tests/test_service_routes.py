@@ -84,6 +84,7 @@ ROUTES = (
     ("POST", "/v1/fleet/devices/{key}/cycles/{cycle_id}"),
     ("POST", "/v1/fleet/devices/{key}/labels"),
     ("GET", "/v1/fleet/devices/{key}/evaluation"),
+    ("GET", "/v1/fleet/devices/{key}/prognostics/backtest"),
     ("GET", "/v1/fleet/devices/{key}/prognostics"),
     ("GET", "/v1/fleet/warnings/{wid}/review"),
     ("POST", "/v1/fleet/warnings/{wid}/order"),

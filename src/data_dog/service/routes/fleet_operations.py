@@ -1,17 +1,15 @@
 """Tenant queue snapshots and operator-controlled retention of minute rollups."""
 from __future__ import annotations
 
-import hashlib
-import json
 import time
-from typing import Any, Literal
+from typing import Any
 
 from fastapi import APIRouter, Depends, Header, HTTPException
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import Field
 from sqlalchemy import and_, case, func
-from sqlalchemy.orm import Session
 
 from ... import audit
+from ...fleet_retention import BatchChanged, Policy, _eligible, _snapshot, delete_batch
 from ...storage.db import session_scope
 from ...storage.models import FleetDevice, FleetMinute, FleetNode, FleetWarning
 from ..deps import require_ops_token_scope, require_tenant
@@ -55,9 +53,20 @@ def _queue(row: FleetNode, now: float) -> dict[str, Any]:
                     "state": str(handoff.get("state") or "unknown")[:40],
                     **{k: max(0, handoff[k]) if type(handoff.get(k)) is int else 0
                        for k in ("copied", "skipped")}}
-        if transfer["state"] in {"capacity", "unavailable", "same_node"} or transfer["skipped"]:
+        if transfer["state"] in {"capacity", "unavailable", "same_node", "stale"} or transfer["skipped"]:
             alerts.append("旧队列交接需复核")
+    info = data.get("mirror")
+    mirror = None
+    if isinstance(info, dict) and info.get("enabled") is True:
+        mirror = {"state": str(info.get("state") or "unknown")[:40],
+                  **{k: max(0, int(info[k])) if type(info.get(k)) in (int, float) else 0
+                     for k in ("last_success", "interval_s", "bytes", "failures")}}
+        if mirror["state"] == "failed":
+            alerts.append("队列备份失败")
+        elif mirror["state"] == "conflict":
+            alerts.append("队列备份节点冲突")
     return {
+        "mirror": mirror,
         "handoff": transfer,
         "id": row.node_id, "heartbeat": row.heartbeat, "online": online,
         "collector_version": str(data.get("collector_version") or "")[:80],
@@ -113,39 +122,10 @@ def queues(tenant: str = Depends(require_tenant)) -> dict[str, Any]:
     }
 
 
-class Policy(BaseModel):
-    model_config = ConfigDict(extra="forbid", strict=True)
-    source: Literal["live", "simulation"]
-    keep_days: int = Field(ge=1, le=3650)
-    batch_size: int = Field(ge=1, le=200)
-
-
 class Purge(Policy):
     issued: int = Field(gt=0)
     snapshot: str = Field(pattern="^[a-f0-9]{64}$")
     confirm: str = Field(max_length=80)
-
-
-def _eligible(s: Session, tenant: str, policy: Policy, issued: int):
-    cutoff = issued // 60 * 60 - policy.keep_days * 86400
-    query = s.query(FleetMinute).join(FleetDevice, and_(
-        FleetDevice.tenant_id == FleetMinute.tenant_id,
-        FleetDevice.device_id == FleetMinute.device_id,
-    )).filter(
-        FleetMinute.tenant_id == tenant,
-        FleetDevice.source == policy.source,
-        FleetMinute.minute < cutoff,
-    )
-    return cutoff, query
-
-
-def _snapshot(tenant: str, policy: Policy, issued: int, rows: list[FleetMinute]) -> str:
-    payload = [
-        tenant, policy.source, policy.keep_days, policy.batch_size, issued,
-        [(r.device_id, r.minute, r.samples, r.crossings, r.temperature, r.current, r.torque)
-         for r in rows],
-    ]
-    return hashlib.sha256(json.dumps(payload, separators=(",", ":")).encode()).hexdigest()
 
 
 @router.post("/retention/preview")
@@ -186,18 +166,10 @@ def purge(
         count = len(rows)
         if policy.confirm != f"PURGE {policy.source} {count}":
             raise HTTPException(400, "清理确认内容不匹配")
-        # SQLite ignores FOR UPDATE. Match every row to the observed values and
-        # roll back the entire batch if telemetry was backfilled in the meantime.
-        for row in rows:
-            deleted = s.query(FleetMinute).filter_by(
-                tenant_id=tenant, device_id=row.device_id, minute=row.minute,
-                samples=row.samples, crossings=row.crossings, temperature=row.temperature,
-                current=row.current, torque=row.torque,
-            ).filter(s.query(FleetDevice).filter_by(
-                tenant_id=tenant, device_id=row.device_id, source=policy.source,
-            ).exists()).delete(synchronize_session=False)
-            if deleted != 1:
-                raise HTTPException(409, "汇总已变化，已撤销本批操作，请重新预览")
+        try:
+            delete_batch(s, tenant, policy, rows)
+        except BatchChanged as exc:
+            raise HTTPException(409, str(exc)) from exc
     audit.record(action="fleet.minutes.purge", outcome="ok", tenant_id=tenant,
                  key_id=scope["key_id"], target=policy.source,
                  detail={"deleted": count, "cutoff": cutoff, "snapshot": policy.snapshot})

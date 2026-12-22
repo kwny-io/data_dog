@@ -7,6 +7,7 @@ from fastapi.testclient import TestClient
 from data_dog.service.app import create_app
 from data_dog.storage.db import init_db, reset_engine, session_scope
 from data_dog.storage.models import (
+    AuditLogRow,
     FleetDevice,
     FleetMinute,
     FleetNode,
@@ -49,6 +50,8 @@ def api(tmp_path, monkeypatch):
                                     component_ref="joint"))
             for node, age, backlog in (("old", 300, 99), ("new", 0, 5), ("down", 120, 3)):
                 s.add(FleetNode(tenant_id=tenant, node_id=node, heartbeat=now-age, details={
+                    "mirror": {"enabled": True, "state": "failed", "last_success": now - 90,
+                               "bytes": 4096, "interval_s": 60, "failures": 1, "path": "internal detail"},
                     "spool_id": "q2" if node == "down" else "q1", "backlog": backlog,
                     "collector_image": "registry:5000/dd:r2", "collector_version": "1.2.3",
                     "handoff": {"from": "archive-a", "state": "copying", "copied": 32,
@@ -61,6 +64,46 @@ def api(tmp_path, monkeypatch):
             yield client
     finally:
         reset_engine()
+
+
+def test_scheduled_cleanup_previews_and_limits_each_run(api, capsys):
+    from data_dog.fleet_retention import main
+
+    args = ["--tenant", "alpha", "--source", "simulation", "--keep-days", "30",
+            "--batch-size", "2", "--max-batches", "1"]
+    assert main(args) == 0
+    assert '"eligible": 3' in capsys.readouterr().out
+    for invalid in (["--apply"], ["--apply", "--confirm", "alpha:live:30:2:1"],
+                    ["--apply", "--confirm", "alpha:simulation:1:2:1"]):
+        with pytest.raises(SystemExit):
+            main(args + invalid)
+    _batch(api)
+    apply = args + ["--apply", "--confirm", "alpha:simulation:30:2:1"]
+    assert main(apply) == 0
+    assert api.post(PREVIEW, json=POLICY).json()["first"] == 180
+    assert main(apply) == main(apply) == 0
+    with session_scope(tenant_id="alpha") as s:
+        q = s.query(FleetMinute).filter_by(tenant_id="alpha")
+        assert q.filter_by(device_id="fleet.simulation.A").count() == 1
+        assert q.filter_by(device_id="fleet.live.A").count() == 4
+        assert s.query(TelemetryEventRow).filter_by(tenant_id="alpha").count() == 1
+        assert s.query(FleetWarning).filter_by(tenant_id="alpha").count() == 2
+        assert s.query(AuditLogRow).filter_by(
+            tenant_id="alpha", action="fleet.minutes.scheduled").count() == 2
+    with session_scope(tenant_id="beta") as s:
+        assert s.query(FleetMinute).filter_by(tenant_id="beta").count() == 8
+
+
+def test_scheduled_cleanup_audit_failure_rolls_back(api, monkeypatch):
+    from data_dog import fleet_retention
+
+    def fail(*args, **kwargs):
+        raise RuntimeError("audit unavailable")
+
+    monkeypatch.setattr(fleet_retention.repository, "save_audit", fail)
+    with pytest.raises(RuntimeError, match="audit unavailable"):
+        fleet_retention.run("alpha", fleet_retention.Policy(**POLICY), max_batches=2, apply=True)
+    _batch(api)
 
 
 def _batch(api):
@@ -86,6 +129,8 @@ def test_queue_latest_per_spool_and_current_leases(api):
     assert nodes["new"]["online"] and nodes["new"]["urgent"] == 1
     assert nodes["new"]["unacknowledged"] == 1
     assert nodes["new"]["collector_image"] == "registry:5000/dd:r2"
+    assert nodes["new"]["mirror"]["bytes"] == 4096
+    assert "队列备份失败" in nodes["new"]["alerts"]
     assert nodes["new"]["collector_version"] == "1.2.3"
     assert nodes["new"]["handoff"] == {"from": "archive-a", "state": "copying",
                                       "copied": 32, "skipped": 2}

@@ -1,0 +1,81 @@
+{{- $p := .Values.fleetRetention }}
+{{- if $p.enabled }}
+{{- $tenant := required "fleetRetention.tenant is required" $p.tenant }}
+{{- if not (has $p.source (list "simulation" "live")) }}
+{{- fail "fleetRetention.source must be simulation or live" }}
+{{- end }}
+{{- $days := int $p.keepDays }}
+{{- $size := int $p.batchSize }}
+{{- $batches := int $p.maxBatches }}
+{{- if or (lt $days 1) (gt $days 3650) (lt $size 1) (gt $size 200) (lt $batches 1) (gt $batches 100) }}
+{{- fail "invalid fleetRetention bounds" }}
+{{- end }}
+{{- if not (kindIs "bool" $p.apply) }}
+{{- fail "fleetRetention.apply must be a boolean" }}
+{{- end }}
+{{- if and $p.apply (ne $p.confirm (printf "%s:%s:%d:%d:%d" $tenant $p.source $days $size $batches)) }}
+{{- fail "preview and confirm the exact fleetRetention policy before applying" }}
+{{- end }}
+apiVersion: batch/v1
+kind: CronJob
+metadata:
+  name: {{ include "data-dog.fullname" . }}-fleet-retention
+  labels:
+    {{- include "data-dog.labels" . | nindent 4 }}
+    app.kubernetes.io/component: fleet-retention
+spec:
+  schedule: {{ $p.schedule | quote }}
+  concurrencyPolicy: Forbid
+  successfulJobsHistoryLimit: 3
+  failedJobsHistoryLimit: 3
+  jobTemplate:
+    spec:
+      backoffLimit: 0
+      template:
+        metadata:
+          labels:
+            {{- include "data-dog.selectorLabels" . | nindent 12 }}
+            app.kubernetes.io/component: fleet-retention
+        spec:
+          restartPolicy: Never
+          serviceAccountName: {{ include "data-dog.serviceAccountName" . }}
+          {{- with .Values.imagePullSecrets }}
+          imagePullSecrets:
+            {{- toYaml . | nindent 12 }}
+          {{- end }}
+          securityContext:
+            runAsNonRoot: true
+            runAsUser: 10001
+            fsGroup: 10001
+            seccompProfile:
+              type: RuntimeDefault
+          containers:
+            - name: fleet-retention
+              image: {{ include "data-dog.image" . }}
+              imagePullPolicy: {{ .Values.image.pullPolicy }}
+              command: ["python", "-m", "data_dog.fleet_retention"]
+              args:
+                - "--tenant"
+                - {{ $tenant | quote }}
+                - "--source"
+                - {{ $p.source | quote }}
+                - "--keep-days"
+                - {{ $days | quote }}
+                - "--batch-size"
+                - {{ $size | quote }}
+                - "--max-batches"
+                - {{ $batches | quote }}
+                {{- if $p.apply }}
+                - "--apply"
+                - "--confirm"
+                - {{ $p.confirm | quote }}
+                {{- end }}
+              envFrom:
+                {{- include "data-dog.envFrom" . | nindent 16 }}
+              securityContext:
+                allowPrivilegeEscalation: false
+                capabilities:
+                  drop: ["ALL"]
+              resources:
+                {{- toYaml .Values.retention.resources | nindent 16 }}
+{{- end }}
