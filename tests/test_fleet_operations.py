@@ -50,6 +50,9 @@ def api(tmp_path, monkeypatch):
             for node, age, backlog in (("old", 300, 99), ("new", 0, 5), ("down", 120, 3)):
                 s.add(FleetNode(tenant_id=tenant, node_id=node, heartbeat=now-age, details={
                     "spool_id": "q2" if node == "down" else "q1", "backlog": backlog,
+                    "collector_image": "registry:5000/dd:r2", "collector_version": "1.2.3",
+                    "handoff": {"from": "archive-a", "state": "copying", "copied": 32,
+                                "skipped": 2, "path": "internal detail"},
                     "spool_used_bytes": 90, "spool_limit_bytes": 100, "quarantined": 1,
                     "errors": {"A": "internal detail"}, "oldest_pending": now - 400,
                 }))
@@ -82,6 +85,10 @@ def test_queue_latest_per_spool_and_current_leases(api):
     assert set(nodes) == {"new", "down"}
     assert nodes["new"]["online"] and nodes["new"]["urgent"] == 1
     assert nodes["new"]["unacknowledged"] == 1
+    assert nodes["new"]["collector_image"] == "registry:5000/dd:r2"
+    assert nodes["new"]["collector_version"] == "1.2.3"
+    assert nodes["new"]["handoff"] == {"from": "archive-a", "state": "copying",
+                                      "copied": 32, "skipped": 2}
     assert not nodes["down"]["online"] and nodes["down"]["active"] == 0
     assert nodes["new"]["alerts"] and nodes["down"]["alerts"]
 

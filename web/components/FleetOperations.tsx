@@ -7,6 +7,9 @@ import { card, field, get, post, stamp } from "@/lib/fleet";
 
 type Warnings = { active: number; urgent: number; unacknowledged: number };
 type Queue = Warnings & {
+  collector_image?: string;
+  collector_version?: string;
+  handoff?: { from: string; state: string; copied: number; skipped: number } | null;
   id: string;
   online: boolean;
   heartbeat: number;
@@ -47,9 +50,16 @@ function size(bytes: number) {
     ? (bytes / 1024).toFixed(1) + " KiB" : (bytes / 1048576).toFixed(1) + " MiB";
 }
 
+const transferStates: Record<string, string> = {
+  waiting: "等待设备租约", source_online: "源队列仍在线", unavailable: "源队列不可用",
+  copying: "正在交接", capacity: "等待缓存空间", idle: "本轮无需复制", same_node: "源与目标相同",
+};
+
 function QueueList({ data }: { data: Overview }) {
   const [alertsOnly, setAlertsOnly] = useState(false);
   const nodes = data.nodes.filter(n => !alertsOnly || n.alerts.length);
+  const images = new Set(data.nodes.filter(n => n.online && n.collector_image)
+    .map(n => n.collector_image));
   return (
     <>
       <p className="break-all text-xs text-ink-muted">
@@ -64,6 +74,9 @@ function QueueList({ data }: { data: Overview }) {
             <strong className="text-lg tabular-nums">{value}</strong></div>
         ))}
       </div>
+      {images.size > 1 && <p className="text-amber-600" role="status">
+        在线节点存在 {images.size} 个镜像版本，请核对滚动部署进度与积压变化。
+      </p>}
       <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
         <p>按当前租约归属，另有 {data.unassigned} 条持续预警暂未分配。</p>
         <label className="flex items-center gap-2">
@@ -77,6 +90,7 @@ function QueueList({ data }: { data: Overview }) {
           <div className="grid items-center gap-3 md:grid-cols-[1.4fr_1fr_1fr_1fr]">
             <div className="min-w-0 break-all"><strong>{n.id}</strong>
               <p className="text-xs text-ink-muted">{n.online ? "在线" : "离线"} · {stamp(n.heartbeat)}</p>
+              <p className="text-xs text-ink-muted">程序 {n.collector_version || "未知"} · {n.collector_image || "未上报镜像"}</p>
             </div>
             <div>待发送 {n.backlog} · 隔离 {n.quarantined}
               <p className="text-xs text-ink-muted">{size(n.backlog_bytes)}
@@ -90,6 +104,10 @@ function QueueList({ data }: { data: Overview }) {
               <p className="text-xs text-ink-muted">紧急 {n.urgent} · 待确认 {n.unacknowledged}</p>
             </div>
           </div>
+          {n.handoff && <p className="break-all text-xs">
+            旧队列 {n.handoff.from} · {transferStates[n.handoff.state] ?? n.handoff.state}
+            {" · "}本次启动已复制 {n.handoff.copied} 条 · 跳过 {n.handoff.skipped} 条
+          </p>}
           {!!n.alerts.length && <p className="text-xs text-critical">{n.alerts.join(" · ")}</p>}
         </article>
       ))}

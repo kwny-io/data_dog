@@ -5,7 +5,7 @@ import math
 from collections import Counter
 from collections.abc import Iterable
 from statistics import median
-from typing import Any
+from typing import Any, Literal, TypedDict
 
 MIN_SUPPORT = 5
 MIN_FAILURES = 3
@@ -17,6 +17,30 @@ REFERENCE_MAX = 24
 RECENT = 3
 # Demonstration sensitivity floors; not rated limits for a particular motor.
 MIN_SHIFT = {"temperature": 3.0, "current": 1.0, "torque": 0.8}
+
+LoadClass = Literal["unknown", "light", "medium", "heavy"]
+AxisConvention = Literal["unknown", "legacy", "standard"]
+
+
+class PartProfile(TypedDict):
+    part_model: str
+    load_class: LoadClass
+    axis_convention: AxisConvention
+
+
+def part_profile(details: dict[str, Any]) -> PartProfile:
+    """Normalize legacy/partial part metadata without guessing a duty class."""
+    raw = details.get("part_model")
+    model = raw.strip() if isinstance(raw, str) else ""
+    if model.casefold() in {"unknown", "n/a", "none", "null", "未知", "未登记", "不详", "-", "?"}:
+        model = ""
+    load = details.get("load_class", "unknown")
+    convention = details.get("axis_convention", "unknown")
+    return {
+        "part_model": model,
+        "load_class": load if load in ("light", "medium", "heavy") else "unknown",
+        "axis_convention": convention if convention in ("legacy", "standard") else "unknown",
+    }
 
 
 def survival(observations: Iterable[tuple[float, str]], age: float | None) -> dict[str, Any]:
@@ -78,7 +102,7 @@ def drift(readings: Iterable[tuple[float, dict[str, Any]]],
     for stamp, metrics in readings:
         for name, windows in samples.items():
             value = metrics.get(name)
-            if type(value) not in (float, int) or not math.isfinite(value):
+            if value is None or type(value) not in (float, int) or not math.isfinite(value):
                 continue
             magnitude = float(value if name == "temperature" else abs(value))
             windows.setdefault(int(stamp // BUCKET_S), {})[stamp] = magnitude

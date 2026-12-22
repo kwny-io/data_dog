@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import time
+from collections.abc import Iterator
 from datetime import datetime, timezone
 from typing import Any
 
@@ -10,38 +11,106 @@ from sqlalchemy import and_, or_
 from sqlalchemy.orm import Session
 
 from ...data_plane.candidate import _parse_time
-from ...prognostics import BUCKET_S, RECENT, REFERENCE_MIN, drift, recommendations, survival
+from ...prognostics import (
+    BUCKET_S,
+    RECENT,
+    REFERENCE_MIN,
+    drift,
+    part_profile,
+    recommendations,
+    survival,
+)
 from ...storage.db import session_scope
 from ...storage.models import FleetDevice, PartCycle, TelemetryEventRow
 from ..deps import require_tenant
 from ..fleet import get_device
+from ..fleet_axes import resolve_axis
 from ..fleet_monitor import CLOCK_TOLERANCE, FRESH_SECONDS
 
 router = APIRouter(prefix="/v1/fleet", tags=["fleet"])
 LOOKBACK = 4096
 
 
+def _position(component: str, convention: str) -> str:
+    if not component.startswith("joint_motor."):
+        return component
+    if component.endswith("_knee"):
+        return resolve_axis(component, convention)
+    # The unambiguous names are sufficient for their own position only.
+    return resolve_axis(component, "legacy" if component.endswith("_calf") else "standard") or component
+
+
+def _aliases(position: str) -> set[str]:
+    parts = {position}
+    if position.startswith("joint_motor.") and position.endswith("_thigh"):
+        parts.add(position.removesuffix("_thigh") + "_knee")
+    if position.startswith("joint_motor.") and position.endswith("_knee"):
+        parts.add(position.removesuffix("_knee") + "_calf")
+    return parts
+
+
 def _cohort(s: Session, device: FleetDevice, component: str, current: PartCycle | None,
             now: float) -> dict[str, Any]:
     if current is None:
-        return survival([], None)
+        return {**survival([], None), "cohort": None}
+    target = part_profile(current.details)
+    axis = _position(component, target["axis_convention"])
+    complete = bool(axis and target["part_model"] and target["load_class"] != "unknown")
     c = PartCycle
-    q = (s.query(c.hours, c.outcome)
+    q = (s.query(c.hours, c.outcome, c.component, c.details["part_model"].as_string(),
+                 c.details["load_class"].as_string(), c.details["axis_convention"].as_string())
          .join(FleetDevice, and_(FleetDevice.tenant_id == c.tenant_id,
                                  FleetDevice.device_id == c.device_id))
          .filter(c.tenant_id == device.tenant_id, FleetDevice.source == device.source,
-                 c.component == component, c.cycle_id != current.cycle_id,
+                 c.component.in_(_aliases(axis) if axis else {component}), c.cycle_id != current.cycle_id,
                  c.installed <= now, c.hours > 0,
                  or_(and_(c.outcome == "active", c.ended.is_(None)),
                      and_(c.outcome.in_(["failure", "preventive", "retired"]),
                           c.ended.is_not(None), c.ended >= c.installed, c.ended <= now))))
     if current.serial:
         q = q.filter(c.serial != current.serial)
-    return survival(((hours, outcome) for hours, outcome in q.yield_per(500)), current.hours)
+    group: dict[str, Any] = {**target, "axis": axis, "unknown": 0, "different": 0}
+    totals = {"failed": 0, "censored": 0}
+
+    def matched() -> Iterator[tuple[float, str]]:
+        for hours, outcome, part, model, load, convention in q.yield_per(500):
+            profile = part_profile({"part_model": model, "load_class": load,
+                                    "axis_convention": convention})
+            other_axis = _position(part, profile["axis_convention"])
+            if axis and other_axis and axis != other_axis:
+                continue
+            totals["failed" if outcome == "failure" else "censored"] += 1
+            if not other_axis or not profile["part_model"] or profile["load_class"] == "unknown":
+                group["unknown"] += 1
+            elif complete:
+                if (profile["part_model"] != target["part_model"]
+                        or profile["load_class"] != target["load_class"]):
+                    group["different"] += 1
+                else:
+                    yield hours, outcome
+
+    life = survival(matched(), current.hours)
+    group.update(failed=life["failed"], censored=life["censored"])
+    if not complete:
+        group["status"] = "incomplete"
+        life["note"] = ("请核实当前 knee 的关节命名约定后再估算寿命。"
+                        if not axis else "请先在部件档案补充已核实的部件型号和长期负载。")
+    elif not life["failed"] and not life["censored"]:
+        group["status"] = "no_matches"
+        life["note"] = "无可比样本。需要同位置、同部件型号和相同长期负载的其他使用周期。"
+    elif life["eligible"] < life["minimum"] or life["eligible_failures"] < life["min_failures"]:
+        group["status"] = "insufficient"
+    else:
+        group["status"] = "supported"
+    # Keep historical totals available to older clients. All estimates above are stratified.
+    return {**life, **totals, "cohort": group}
 
 
 def _signals(s: Session, device: FleetDevice, component: str, installed: float | None,
-             now: float) -> dict[str, list[tuple[float, dict[str, Any]]]]:
+             now: float, convention: str) -> dict[str, list[tuple[float, dict[str, Any]]]]:
+    knee = component.startswith("joint_motor.") and component.endswith("_knee")
+    if knee and not _position(component, convention):
+        return {}
     t = TelemetryEventRow
     q = (s.query(t.occurred_at, t.operating_condition, t.metrics)
          .filter(t.tenant_id == device.tenant_id, t.device_sn == device.device_id,
@@ -53,6 +122,8 @@ def _signals(s: Session, device: FleetDevice, component: str, installed: float |
     for stamp, label, metrics in (q.order_by(t.occurred_at.desc(), t.event_id.desc())
                                   .limit(LOOKBACK)):
         if not isinstance(metrics, dict) or metrics.get("_fleet_revision") != device.revision:
+            continue
+        if knee and metrics.get("_fleet_axes") != (1 if convention == "legacy" else 2):
             continue
         if device.channel != "file" and metrics.get("_fleet_replayed") != 0:
             continue
@@ -90,7 +161,8 @@ def prognosis(key: str, tenant: str = Depends(require_tenant),
         # Do not concatenate readings from previous installations when a part has been removed.
         removed = current is None and cycles.filter_by(component=part).first() is not None
         groups = {} if removed else _signals(
-            s, device, part, current.installed if current else None, now)
+            s, device, part, current.installed if current else None, now,
+            part_profile(current.details)["axis_convention"] if current else "unknown")
         selected = condition or next(iter(groups), "unknown")
         samples = groups.get(selected, [])
         labelled = selected.casefold() not in {"unknown", "none", "null", "未标注", "未知"}

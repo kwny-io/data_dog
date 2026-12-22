@@ -11,6 +11,7 @@ from sqlalchemy import and_, func, or_
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
+from ...prognostics import AxisConvention, LoadClass, part_profile
 from ...storage.db import session_scope
 from ...storage.models import FleetAsset, FleetDevice, PartCycle, WorkOrderRow
 from ..deps import require_tenant
@@ -34,6 +35,9 @@ class Reading(Input):
     hours: float = Field(ge=0, le=1e7)
     at: float | None = Field(default=None, gt=0)
     note: str = Field(default="", max_length=1000)
+    part_model: str = Field(default="", max_length=100, pattern=r"^[^\x00-\x1f]*$")
+    load_class: LoadClass = "unknown"
+    axis_convention: AxisConvention = "unknown"
 
 
 class Install(Reading):
@@ -46,6 +50,8 @@ class Change(Reading):
     action: Literal["reading", "failure", "preventive", "retired"]
     order_id: str = Field(default="", max_length=64)
     replacement: str = Field(default="", max_length=100)
+    replacement_part_model: str = Field(default="", max_length=100, pattern=r"^[^\x00-\x1f]*$")
+    replacement_load_class: LoadClass = "unknown"
 
 
 def _lock_device(s: Session, tenant: str, key: str) -> None:
@@ -118,6 +124,7 @@ def assign(key: str, data: Assignment, tenant: str = Depends(require_tenant)):
 
 def _public(c: PartCycle) -> dict[str, Any]:
     return {"id": c.cycle_id, "component": c.component, "serial": c.serial,
+            **part_profile(c.details),
             "installed": c.installed, "ended": c.ended, "hours": c.hours, "outcome": c.outcome,
             "revision": c.revision, "updated": c.updated, "history": c.details.get("history", []),
             "order_id": c.details.get("order_id", ""), "next_cycle_id": c.details.get("next_cycle_id")}
@@ -125,10 +132,17 @@ def _public(c: PartCycle) -> dict[str, Any]:
 
 @router.get("/devices/{key}/cycles")
 def cycles(key: str, tenant: str = Depends(require_tenant), offset: int = Query(0, ge=0),
-           limit: int = Query(20, ge=1, le=100)):
+           limit: int = Query(20, ge=1, le=100), part_model: str = Query("", max_length=100),
+           load_class: LoadClass | None = None):
     with session_scope(tenant_id=tenant) as s:
         get_device(s, tenant, key)
         q = s.query(PartCycle).filter_by(tenant_id=tenant, device_id=key)
+        if part_model.strip():
+            model = part_profile({"part_model": part_model})["part_model"]
+            q = q.filter(func.coalesce(PartCycle.details["part_model"].as_string(), "") == model)
+        if load_class is not None:
+            q = q.filter(func.coalesce(PartCycle.details["load_class"].as_string(),
+                                       "unknown") == load_class)
         past = q.filter(PartCycle.outcome != "active")
         orders = (s.query(WorkOrderRow).filter_by(tenant_id=tenant, device_id=key, state="closed")
                   .order_by(WorkOrderRow.updated.desc()).limit(100))
@@ -151,6 +165,8 @@ def _entry(data: Reading, action: str) -> dict[str, Any]:
 
 def _install(s: Session, tenant: str, key: str, data: Install) -> PartCycle:
     entry = _entry(data, "install")
+    profile = part_profile(data.model_dump())
+    entry.update(profile)
     q = s.query(PartCycle).filter_by(tenant_id=tenant, device_id=key)
     same = q.filter_by(component=data.component)
     if same.filter_by(outcome="active").first():
@@ -162,7 +178,7 @@ def _install(s: Session, tenant: str, key: str, data: Install) -> PartCycle:
     row = PartCycle(tenant_id=tenant, cycle_id=uuid.uuid4().hex, device_id=key,
                     component=data.component, serial=data.serial, installed=entry["at"], ended=None,
                     hours=data.hours, outcome="active", revision=1, updated=entry["recorded"],
-                    details={"history": [entry], "last_at": entry["at"]})
+                    details={**profile, "history": [entry], "last_at": entry["at"]})
     s.add(row)
     try:
         s.flush()
@@ -207,6 +223,9 @@ def update_cycle(key: str, cycle_id: str, data: Change, tenant: str = Depends(re
             raise HTTPException(422, "读数时间与累计小时均不能倒退")
         if data.action == "reading" and (data.order_id or data.replacement):
             raise HTTPException(422, "工单和换件只能在结束周期时登记")
+        if not data.replacement and (data.replacement_part_model
+                                     or data.replacement_load_class != "unknown"):
+            raise HTTPException(422, "登记新件型号或负载前请先填写全新件编号")
         if data.action != "reading" and not data.note:
             raise HTTPException(422, "请注明失效、预防性更换或退役的依据")
         if data.action == "failure" and data.hours <= 0:
@@ -221,7 +240,9 @@ def update_cycle(key: str, cycle_id: str, data: Change, tenant: str = Depends(re
         if data.action != "reading":
             row.outcome = data.action
             row.ended = entry["at"]
-        row.details = {**row.details, "history": [*row.details["history"], entry],
+        profile = part_profile({**row.details, **data.model_dump(exclude_unset=True)})
+        entry.update(profile)
+        row.details = {**row.details, **profile, "history": [*row.details.get("history", []), entry],
                        "last_at": entry["at"], "order_id": data.order_id}
         # Release the active-position uniqueness constraint before inserting the replacement.
         # Both changes roll back together on validation errors.
@@ -230,6 +251,9 @@ def update_cycle(key: str, cycle_id: str, data: Change, tenant: str = Depends(re
         if data.replacement:
             replacement = _install(s, tenant, key, Install(component=row.component,
                                    serial=data.replacement, hours=0, at=row.ended,
+                                   part_model=data.replacement_part_model,
+                                   load_class=data.replacement_load_class,
+                                   axis_convention=profile["axis_convention"],
                                    note=f"换下原部件，上一周期 {row.cycle_id}"))
             row.details = {**row.details, "next_cycle_id": replacement.cycle_id}
         return {"ok": True, "cycle": _public(row),

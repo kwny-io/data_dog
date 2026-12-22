@@ -3,6 +3,7 @@
 import { useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { Button } from "./ui/primitives";
+import { loadLabels } from "./DeviceLifecycle";
 import { card, environment, field, get, stamp, type Device } from "@/lib/fleet";
 import { componentName } from "@/lib/vocabulary";
 
@@ -45,6 +46,16 @@ type Prognosis = {
     median_h: number | null;
     failed: number;
     censored: number;
+    cohort: {
+      part_model: string;
+      load_class: keyof typeof loadLabels;
+      axis: string;
+      status: "incomplete" | "no_matches" | "insufficient" | "supported";
+      unknown: number;
+      different: number;
+      failed: number;
+      censored: number;
+    } | null;
     eligible: number;
     eligible_failures: number;
     note: string | null;
@@ -90,6 +101,7 @@ function Comparison({ signal: s }: { signal: Signal }) {
 
 function LifeEstimate({ result: r }: { result: Prognosis }) {
   const life = r.life;
+  const group = life.cohort;
   return (
     <section className="space-y-2 border-t border-rule pt-3">
       <h3 className="font-semibold">在用部件 · 剩余寿命估算</h3>
@@ -99,13 +111,28 @@ function LifeEstimate({ result: r }: { result: Prognosis }) {
             {r.serial || "未登记序列号"} · 安装于 {r.installed == null ? "—" : stamp(r.installed)}
             {r.meter_recorded != null && " · 工时记录 " + stamp(r.meter_recorded)}
           </p>
+          {group && (
+            <div className="space-y-1 rounded-lg border border-rule p-3">
+              <p className="break-all">
+                {group.axis ? componentName(group.axis) : "关节位置未确认"}
+                {" · "}{group.part_model || "型号未知"} · {loadLabels[group.load_class]}
+              </p>
+              <p className="text-xs text-ink-muted">
+                {group.status === "incomplete" ? "在用件分组资料不完整，暂不匹配样本。" :
+                  <>其他候选周期 {life.failed + life.censored} 个 · 分组资料缺失 {group.unknown} 个
+                    {" · "}型号或负载不同 {group.different} 个 · 可比 {group.failed + group.censored} 个</>}
+              </p>
+              {group.status === "incomplete" &&
+                <a className="text-teal-600 hover:underline" href="#lifecycle">前往部件档案补录</a>}
+            </div>
+          )}
           <div className="grid grid-cols-2 gap-3 md:grid-cols-4">
             <div><p className="text-xs text-ink-muted">累计运行小时</p><strong>{decimal(life.age_h)}</strong></div>
             <div><p className="text-xs text-ink-muted">剩余小时中位数</p>
               <strong>{life.median_h == null ? "未知" : decimal(life.median_h)}</strong>
             </div>
-            <div><p className="text-xs text-ink-muted">其他周期 · 失效 / 右删失</p>
-              <strong>{life.failed} / {life.censored}</strong>
+            <div><p className="text-xs text-ink-muted">可比周期 · 失效 / 右删失</p>
+              <strong>{group?.failed ?? 0} / {group?.censored ?? 0}</strong>
             </div>
             <div><p className="text-xs text-ink-muted">超过当前时长 · 总数 / 失效</p>
               <strong>{life.eligible} / {life.eligible_failures}</strong>
@@ -126,8 +153,9 @@ function LifeEstimate({ result: r }: { result: Prognosis }) {
         </div>
       )}
       <p className="text-xs text-ink-muted">
-        Kaplan–Meier 估计仅使用同租户、同来源、同部件位置的其他生命周期。仍在运行、预防性更换和退役按右删失处理。
-        工况筛选只作用于上方基线。未合并历史工单，未验证现场寿命，不能据此承诺安全运行时长。
+        Kaplan–Meier 估计仅使用同租户、同来源、同位置、同部件型号和相同长期负载的其他生命周期。
+        仍在运行、预防性更换和退役按右删失处理。工况筛选仅影响上方基线，长期负载来自人工登记。
+        未合并历史工单，未验证现场寿命，不能据此承诺安全运行时长。
       </p>
     </section>
   );

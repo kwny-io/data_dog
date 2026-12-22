@@ -1,4 +1,15 @@
 {{- if .Values.fleet.enabled }}
+{{- $image := include "data-dog.image" . }}
+{{- if .Values.fleet.imageTag }}
+{{- $tag := toString .Values.fleet.imageTag }}
+{{- if or (eq $tag "latest") (not (regexMatch "^[a-zA-Z0-9_][a-zA-Z0-9_.-]{0,127}$" $tag)) }}
+{{- fail "fleet.imageTag must be an explicit image tag other than latest" }}
+{{- end }}
+{{- $image = printf "%s:%s" .Values.image.repository $tag }}
+{{- end }}
+{{- if lt (int .Values.fleet.revisionHistoryLimit) 2 }}
+{{- fail "fleet.revisionHistoryLimit must be at least 2" }}
+{{- end }}
 {{- $tenant := required "fleet.tenant required" (.Values.fleet.tenant | trim) }}
 {{- $prefix := required "fleet.mqttPrefix required" (.Values.fleet.mqttPrefix | trim) }}
 {{- if not (regexMatch "^/?[A-Za-z0-9_.-]+(/[A-Za-z0-9_.-]+)*/$" $prefix) }}
@@ -56,6 +67,7 @@ spec:
             storage: {{ .Values.fleet.spool.size | quote }}
   {{- end }}
   replicas: {{ .Values.fleet.replicas }}
+  revisionHistoryLimit: {{ .Values.fleet.revisionHistoryLimit | int }}
   selector:
     matchLabels:
       {{- include "data-dog.selectorLabels" . | nindent 6 }}
@@ -86,7 +98,7 @@ spec:
           type: RuntimeDefault
       containers:
         - name: fleet
-          image: {{ include "data-dog.image" . }}
+          image: {{ $image | quote }}
           imagePullPolicy: {{ .Values.image.pullPolicy }}
           command: ["python", "-m", "data_dog.fleet_worker"]
           args: ["--tenant", {{ $tenant | quote }}]
@@ -96,6 +108,8 @@ spec:
           envFrom:
             {{- include "data-dog.envFrom" . | nindent 12 }}
           env:
+            - name: DD_FLEET_IMAGE
+              value: {{ $image | quote }}
             {{- if $brokerSecret }}
             - name: DD_STREAM_MQTT_URL
               valueFrom:

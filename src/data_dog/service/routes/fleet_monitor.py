@@ -8,8 +8,9 @@ from typing import Any, Literal
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Request
 from fastapi.responses import StreamingResponse
-from sqlalchemy import and_, func
-from starlette.concurrency import run_in_threadpool
+from sqlalchemy import and_, func, select, union_all
+from sqlalchemy.sql.selectable import CompoundSelect, Select
+from starlette.types import Receive, Scope, Send
 
 from ...storage.db import session_scope
 from ...storage.models import FleetDevice, FleetMinute, FleetMonitor, FleetWarning
@@ -22,6 +23,7 @@ from ..fleet_monitor import (
     public_warning,
     unread_warning,
 )
+from ..fleet_stream import POLL_SECONDS, Snapshot, Subscription, stream_hub
 from .fleet import _summary
 
 router = APIRouter(prefix="/v1/fleet", tags=["fleet"])
@@ -87,81 +89,103 @@ def trends(key: str, tenant: str = Depends(require_tenant),
         m = FleetMinute
         scope = (m.tenant_id == tenant, m.device_id == key)
         if end is None:
-            end = s.query(func.max(m.minute)).filter(*scope).scalar()
+            end = s.query(m.minute).filter(*scope).order_by(m.minute.desc()).limit(1).scalar()
         if end is None:
             return {"ok": True, "period": period, "items": []}
         stop = (end // size + 1) * size
         start = stop - size * limit
-        # Round down in SQL. Do not load a month of raw 5 Hz frames into the API.
-        group = m.minute - ((m.minute % size + size) % size)
-        rows = (s.query(group.label("at"), func.sum(m.samples).label("samples"),
-                        func.sum(m.crossings).label("crossings"),
-                        *(func.max(getattr(m, k)).label(k) for k in SIGNALS))
-                .filter(*scope, m.minute >= start, m.minute < stop)
-                .group_by(group).order_by(group))
+        query: Select[Any] | CompoundSelect[Any]
+        if period == "minute":
+            # Already one row per minute. Follow the primary key without regrouping.
+            query = (select(m.minute.label("at"), m.samples, m.crossings,
+                            *(getattr(m, k) for k in SIGNALS))
+                     .where(*scope, m.minute >= start, m.minute < stop)
+                     .order_by(m.minute).limit(limit))
+        else:
+            # Bound each range aggregation to 60 days of minute rows. Keep one
+            # statement/snapshot and align splits with UTC buckets, including negatives.
+            group = m.minute - ((m.minute % size + size) % size)
+            span = 60 * 86400
+            parts = [
+                select(group.label("at"), func.sum(m.samples).label("samples"),
+                       func.sum(m.crossings).label("crossings"),
+                       *(func.max(getattr(m, k)).label(k) for k in SIGNALS))
+                .where(*scope, m.minute >= left, m.minute < min(left + span, stop))
+                .group_by(group)
+                for left in range(start, stop, span)
+            ]
+            combined = union_all(*parts) if len(parts) > 1 else parts[0]
+            query = combined.order_by("at")
+        rows = s.execute(query)
         return {"ok": True, "period": period, "items": [dict(r._mapping) for r in rows],
                 "start": start, "end": stop}
 
 
-def _packet(tenant: str, key: str, token: tuple[int, float, bool] | None,
-            seen: set[str], refresh: bool, health: list[dict[str, Any]] | None):
+def _packet(tenant: str, key: str, previous: Snapshot | None, refresh: bool) -> Snapshot | None:
     # Never keep a connection, transaction or ORM object alive between network sends.
     with session_scope(tenant_id=tenant) as s:
         d = get_device(s, tenant, key)
         version = (d.revision, d.last_seen, bool(d.enabled))
-        if token == version and not refresh:
-            return version, None
+        if previous and previous.version == version and not refresh:
+            return None
+        reset = previous is None or previous.version[0] != d.revision
+        checkpoint = s.get(FleetMonitor, (tenant, key))
         monitor = device_monitor(s, d)
-        items = []
-        first = token is None or version[0] != token[0]
-        if version != token and d.enabled and d.channel != "file":
-            checkpoint = s.get(FleetMonitor, (tenant, key))
-            if checkpoint and checkpoint.revision == d.revision:
-                if first:
-                    latest = monitor["quality"]["last_event"]
-                    items = [j["sample"] for j in checkpoint.snapshot.get("joints", {}).values()
-                             if latest is not None and latest - j["time"] <= 5]
-                else:
-                    items = [r for r in checkpoint.snapshot.get("frames", [])
-                             if r["event_id"] not in seen]
-                items.sort(key=lambda item: item["occurred_at"])
-                if first:
-                    seen.update(frame["event_id"] for frame in checkpoint.snapshot.get("frames", []))
-        if first or health is None:
-            health = _summary(s, tenant, d)
-        return version, {"device": describe(d), "items": items, "monitor": monitor, "health": health}
+        joints, frames = [], []
+        if (d.enabled and d.channel != "file" and checkpoint is not None
+                and checkpoint.revision == d.revision):
+            latest = monitor["quality"]["last_event"]
+            joints = [j["sample"] for j in checkpoint.snapshot.get("joints", {}).values()
+                      if latest is not None and latest - j["time"] <= 5]
+            frames = checkpoint.snapshot.get("frames", [])
+        health = _summary(s, tenant, d) if refresh or reset or not previous else previous.health
+        packet = {"device": describe(d), "monitor": monitor, "health": health}
+
+    def encode(items: list[dict[str, Any]]) -> str:
+        ordered = sorted(items, key=lambda item: item["occurred_at"])
+        return "data: " + json.dumps({**packet, "items": ordered}, ensure_ascii=False,
+                                     allow_nan=False, separators=(",", ":")) + "\n\n"
+
+    initial = encode(joints)
+    delta = initial
+    if previous and not reset:
+        delta = encode([f for f in frames if f["event_id"] not in previous.seen])
+    return Snapshot(version, frozenset(f["event_id"] for f in frames), health, initial, delta)
+
+
+class _StreamResponse(StreamingResponse):
+    def __init__(self, subscription: Subscription, request: Request, first: str):
+        self.subscription = subscription
+        super().__init__(self._messages(request, first), media_type="text/event-stream",
+                         headers={"Cache-Control": "no-store, no-transform",
+                                  "X-Accel-Buffering": "no"})
+
+    async def _messages(self, request: Request, packet: str | None):
+        try:
+            while not await request.is_disconnected():
+                if packet is not None:
+                    yield packet
+                await asyncio.sleep(POLL_SECONDS)
+                packet = await self.subscription.poll(_packet)
+        finally:
+            self.subscription.close()
+
+    async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
+        # ASGI may cancel during response.start or send, outside the generator.
+        try:
+            await super().__call__(scope, receive, send)
+        finally:
+            self.subscription.close()
 
 
 @router.get("/devices/{key}/stream")
 async def stream(key: str, request: Request, tenant: str = Depends(require_tenant)):
-    prior: set[str] = set()
-    token, initial = await run_in_threadpool(_packet, tenant, key, None, prior, True, None)
-
-    async def messages():
-        last_version = token
-        packet = initial
-        seen: dict[str, None] = dict.fromkeys(prior)
-        last_sent = last_health = time.monotonic()
-        health = initial["health"]
-        while not await request.is_disconnected():
-            if packet is not None:
-                health = packet["health"]
-                for item in packet["items"]:
-                    seen[item["event_id"]] = None
-                while len(seen) > 240:
-                    seen.pop(next(iter(seen)))
-                last_sent = time.monotonic()
-                yield "data: " + json.dumps(packet, ensure_ascii=False, allow_nan=False,
-                                            separators=(",", ":")) + "\n\n"
-            await asyncio.sleep(.5)
-            now = time.monotonic()
-            refresh_health = now - last_health >= 10
-            last_version, packet = await run_in_threadpool(
-                _packet, tenant, key, last_version, set(seen), now - last_sent >= 10,
-                None if refresh_health else health)
-            if refresh_health and packet is not None:
-                last_health = now
-
-    return StreamingResponse(messages(), media_type="text/event-stream",
-                             headers={"Cache-Control": "no-store, no-transform",
-                                      "X-Accel-Buffering": "no"})
+    subscription = stream_hub().subscribe(tenant, key)
+    try:
+        first = await subscription.poll(_packet)
+        assert first is not None
+        return _StreamResponse(subscription, request, first)
+    except BaseException:
+        # Preserve 404/429 before headers are sent and release on initial cancellation.
+        subscription.close()
+        raise

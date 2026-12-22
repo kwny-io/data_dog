@@ -48,8 +48,20 @@ def _queue(row: FleetNode, now: float) -> dict[str, Any]:
         alerts.append("采集异常")
     if data.get("waiting_for_lease"):
         alerts.append("等待设备租约")
+    handoff = data.get("handoff")
+    transfer = None
+    if isinstance(handoff, dict) and handoff.get("from"):
+        transfer = {"from": str(handoff["from"])[:120],
+                    "state": str(handoff.get("state") or "unknown")[:40],
+                    **{k: max(0, handoff[k]) if type(handoff.get(k)) is int else 0
+                       for k in ("copied", "skipped")}}
+        if transfer["state"] in {"capacity", "unavailable", "same_node"} or transfer["skipped"]:
+            alerts.append("旧队列交接需复核")
     return {
+        "handoff": transfer,
         "id": row.node_id, "heartbeat": row.heartbeat, "online": online,
+        "collector_version": str(data.get("collector_version") or "")[:80],
+        "collector_image": str(data.get("collector_image") or "")[:512],
         "backlog": pending, "backlog_bytes": number("backlog_bytes"),
         "quarantined": number("quarantined"), "oldest_age_s": age,
         "used_bytes": used, "limit_bytes": limit, "alerts": alerts,

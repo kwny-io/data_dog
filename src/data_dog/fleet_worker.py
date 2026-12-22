@@ -16,6 +16,8 @@ from typing import Any
 
 from fastapi import HTTPException
 
+from .fleet_handoff import Handoff
+from .fleet_release import release_info
 from .fleet_spool import FleetSpool, Pending
 from .go2_sim.dds_bridge import _SLOT_OF_JOINT
 from .service.fleet import claim, describe, heartbeat, ingest
@@ -116,6 +118,7 @@ class Collector:
         self.node = node
         self.spool_id = spool_id or node
         self.spool = FleetSpool(tenant, self.spool_id)
+        self.handoff = Handoff(self.spool, node)
         self.waiting_for_lease: list[str] = []
         self._capture_lock = threading.Lock()
         self._poll_failures: dict[str, str] = {}
@@ -168,6 +171,7 @@ class Collector:
         stats = self.spool.status()
         with self._capture_lock:
             return {
+                **release_info(), "handoff": self.handoff.status(),
                 **stats, "spool_id": self.spool_id, "diagnostics": self.diagnostics,
                 "waiting_for_lease": list(self.waiting_for_lease),
                 "devices": list(self.sources), "errors": {**self.errors, **self._disk_errors},
@@ -195,6 +199,7 @@ class Collector:
                     continue
                 if claim(s, self.tenant, row.device_id, self.node, row.revision, now):
                     owned[row.device_id] = describe(row)
+        self.handoff.sync(owned)
         for key in self.errors.keys() - owned.keys():
             self.errors.pop(key)
         for key in list(self.sources):

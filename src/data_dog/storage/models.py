@@ -214,6 +214,8 @@ class TelemetryEventRow(Base):
     __table_args__ = (
         Index("ix_telemetry_tenant_created", "tenant_id", "created_at"),
         Index("ix_telemetry_device_time", "tenant_id", "device_sn", "occurred_at"),
+        Index("ix_telemetry_component_cursor", "tenant_id", "device_sn", "component_ref",
+              "occurred_at", "event_id", "created_day"),
     )
 
 

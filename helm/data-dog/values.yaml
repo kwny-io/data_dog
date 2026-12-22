@@ -210,6 +210,9 @@ partition:
 # 镜像需包含 mqtt 可选依赖。使用独立于 stream 消费者的主题范围。
 fleet:
   enabled: false
+  # Override just the collector. Empty follows the global application tag.
+  imageTag: ""
+  revisionHistoryLimit: 5
   replicas: 2
   tenant: ""
   # 每个租户独占一个以 / 结尾的前缀，例如 site-a/go2/

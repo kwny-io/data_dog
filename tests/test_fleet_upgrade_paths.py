@@ -41,6 +41,17 @@ def test_join_fleet_and_trace_preserves_data(tmp_path, origin):
         assert {"fleet_labels", "fleet_devices", "fleet_minutes", "part_cycles"} <= tables
         columns = {r[1] for r in db.execute("PRAGMA table_info(investigation_run_log)")}
         assert {"trace_id", "request_id"} <= columns
+        index_name = "ix_telemetry_component_cursor"
+        assert [r[2] for r in db.execute(f"PRAGMA index_info({index_name})")] == [
+            "tenant_id", "device_sn", "component_ref", "occurred_at", "event_id", "created_day"]
+        plan = db.execute(
+            "EXPLAIN QUERY PLAN SELECT metrics FROM telemetry_events "
+            "WHERE tenant_id=? AND device_sn=? AND component_ref=? AND occurred_at<? "
+            "ORDER BY occurred_at DESC, event_id DESC, created_day DESC LIMIT 100",
+            ("demo", "fleet.simulation.A", "joint_motor.front_left_hip", "2026-12-31"),
+        ).fetchall()
+        assert any(index_name in row[-1] for row in plan)
+        assert not any("TEMP B-TREE" in row[-1] for row in plan)
     with Session(engine) as s, s.begin():
         repository.save_candidates(s, [{**first, "candidate_id": "after"}], tenant_id="demo")
         assert repository.get_candidate(s, "after", tenant_id="demo")["updated_at"] > 0

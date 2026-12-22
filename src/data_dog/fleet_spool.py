@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import math
 import os
 import sqlite3
 import threading
@@ -30,11 +31,17 @@ def _directory() -> Path:
     return (Path(state) if state else Path.home() / ".local" / "state") / "data_dog" / "spool"
 
 
+def _scope(tenant: str, stable_id: str) -> str:
+    return hashlib.sha256(json.dumps([tenant, stable_id]).encode()).hexdigest()
+
+
 class FleetSpool:
     """The capture thread and uploader share one connection, never a network transaction."""
 
     def __init__(self, tenant: str, stable_id: str):
-        scope = hashlib.sha256(json.dumps([tenant, stable_id]).encode()).hexdigest()
+        self.tenant = tenant
+        self.stable_id = stable_id
+        scope = _scope(tenant, stable_id)
         directory = _directory() / scope
         directory.mkdir(mode=0o700, parents=True, exist_ok=True)
         self.limit = max(1, int(os.getenv("DD_FLEET_SPOOL_MIB", "512"))) * 1024 * 1024
@@ -45,6 +52,15 @@ class FleetSpool:
         self._db.execute("PRAGMA journal_mode=DELETE")
         self._db.execute("PRAGMA synchronous=FULL")
         self._db.executescript("""
+            CREATE TABLE IF NOT EXISTS spool_identity (
+                singleton INTEGER PRIMARY KEY CHECK(singleton=1),
+                scope TEXT NOT NULL, generation TEXT NOT NULL
+            );
+            CREATE TABLE IF NOT EXISTS handoff_progress (
+                scope TEXT NOT NULL, generation TEXT NOT NULL,
+                device TEXT NOT NULL, revision INTEGER NOT NULL, through INTEGER NOT NULL,
+                PRIMARY KEY(scope,generation,device,revision)
+            );
             CREATE TABLE IF NOT EXISTS queue (
                 seq INTEGER PRIMARY KEY AUTOINCREMENT,
                 device TEXT NOT NULL, revision INTEGER NOT NULL,
@@ -86,6 +102,11 @@ class FleetSpool:
         # Acquire the process lock even for an existing, empty queue.
         with self._db:
             self._db.execute("BEGIN EXCLUSIVE")
+            self._db.execute(
+                "INSERT OR IGNORE INTO spool_identity VALUES(1,?,lower(hex(randomblob(16))))",
+                (scope,))
+            if self._db.execute("SELECT scope FROM spool_identity").fetchone()[0] != scope:
+                raise ValueError("队列身份与租户或节点不匹配")
             self._previous = self._last()
         self.evicted = 0
 
@@ -132,6 +153,65 @@ class FleetSpool:
             return self._db.execute(
                 "SELECT device,revision FROM counters WHERE isolated=0 AND records>0").fetchall()
 
+    def receive(self, source: sqlite3.Connection, identity: tuple[str, str],
+                key: str, revision: int, serial: str, limit: int,
+                lease_until: float) -> tuple[int, int, bool]:
+        """Atomically copy an ordered prefix and its checkpoint. Only sync imports."""
+        params = (*identity, key, revision)
+        with self._lock:
+            mark = self._db.execute(
+                "SELECT through FROM handoff_progress WHERE scope=? AND generation=? "
+                "AND device=? AND revision=?", params).fetchone()
+        cursor = mark[0] if mark else 0
+        # Never hold the capture thread's lock while reading a different volume.
+        rows = source.execute(
+            "SELECT seq,received,substr(payload,1,?) FROM queue "
+            "WHERE device=? AND revision=? AND reason='' AND seq>? ORDER BY seq LIMIT ?",
+            (_MAX_EVENT + 1, key, revision, cursor, limit)).fetchall()
+        if not rows:
+            return 0, 0, False
+        copied = skipped = 0
+        with self._lock, self._db:
+            # Keep half the quota available for current telemetry.
+            remaining = self.limit // 2 - self._usage()
+            for seq, received, body in rows:
+                if not self._matches(body, received, key, serial):
+                    skipped += 1
+                else:
+                    size = max(256, len(body))
+                    if size > remaining:
+                        break
+                    # attempts>0 keeps even freshly copied records on the replay lane.
+                    self._db.execute(
+                        "INSERT INTO queue(device,revision,received,payload,attempts) "
+                        "VALUES(?,?,?,?,1)", (key, revision, received, body))
+                    remaining -= size
+                    copied += 1
+                cursor = seq
+            if copied or skipped:
+                self._db.execute(
+                    "INSERT OR REPLACE INTO handoff_progress VALUES(?,?,?,?,?)",
+                    (*params, cursor))
+                if time.time() >= lease_until:
+                    raise TimeoutError("交接时租约已到期")
+        return copied, skipped, copied + skipped < len(rows)
+
+    def _matches(self, body: bytes, received: float, key: str, serial: str) -> bool:
+        if (not isinstance(body, bytes) or len(body) > _MAX_EVENT
+                or not isinstance(received, (int, float)) or received <= 0
+                or not math.isfinite(received)):
+            return False
+        try:
+            event = json.loads(body)
+        except (ValueError, RecursionError):
+            return False
+        return (isinstance(event, dict)
+                and event.get("tenant_id", self.tenant) == self.tenant
+                and event.get("device_sn") in (None, "", key, serial)
+                and event.get("device_id", key) == key
+                and isinstance(event.get("event_id"), str)
+                and 0 < len(event["event_id"]) <= 80)
+
     def quarantine_stale(self, key: str, revision: int) -> int:
         """Never reinterpret old payloads under a new binding."""
         with self._lock, self._db:
@@ -146,7 +226,7 @@ class FleetSpool:
             rows = self._db.execute(
                 "SELECT seq,received,payload,attempts,retry_at FROM queue "
                 "WHERE device=? AND revision=? AND reason='' AND seq>? AND seq<=? "
-                "AND received>=? ORDER BY seq LIMIT ?",
+                "AND received>=? " + ("AND attempts=0 " if live else "") + "ORDER BY seq LIMIT ?",
                 (key, revision, after, through, now - 2 if live else 0, limit)).fetchall()
         if not rows or rows[0][4] > now:
             return None
