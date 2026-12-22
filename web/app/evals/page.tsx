@@ -1,5 +1,6 @@
 import { Panel, Badge, MetricTile, PendingSlot, DataTable, Th, Td, Toolbar } from "@/components/ui/primitives";
 import { TechValue } from "@/components/tech";
+import { FeedbackComparison } from "@/components/FeedbackComparison";
 import { EVAL_CASES, EVAL_SOURCES } from "@/lib/eval-catalog";
 
 /**
@@ -30,6 +31,7 @@ export default function EvalsPage() {
           </p>
         </div>
       </header>
+      <FeedbackComparison />
 
       {/* KPI row — real counts where derivable, designed slots where not. */}
       <section className="grid grid-cols-1 gap-3 sm:grid-cols-2 xl:grid-cols-4">

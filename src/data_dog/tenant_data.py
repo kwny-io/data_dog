@@ -32,6 +32,9 @@ from . import audit
 # 删除顺序：**子表在前、父表在后**（外键/悬挂行）。未列出的租户表会被自动补在后面，
 # 所以新增表默认也会被删（见模块 docstring：漏一张表就是合规事故）。
 _PURGE_ORDER: tuple[str, ...] = (
+    "fleet_orders",
+    "fleet_devices",
+    "fleet_nodes",
     "alert_delivery",
     "alert_outbox",
     "alert_feedback",
@@ -48,7 +51,6 @@ _PURGE_ORDER: tuple[str, ...] = (
     "operator_registry",
     "oncall_rota",
     "state_checkpoint",
-    "audit_log",
 )
 
 
@@ -62,7 +64,9 @@ def tenant_tables() -> list[str]:
 
     have = {name for name, t in Base.metadata.tables.items() if "tenant_id" in t.c}
     ordered = [t for t in _PURGE_ORDER if t in have]
-    ordered += sorted(have - set(ordered))
+    ordered += sorted(have - set(ordered) - {"audit_log"})
+    if "audit_log" in have:
+        ordered.append("audit_log")
     return ordered
 
 

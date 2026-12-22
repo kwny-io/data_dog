@@ -1,12 +1,15 @@
 "use client";
 
 import { useMemo, useState } from "react";
+import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { api } from "@/lib/api/client";
+import { AlertRepair } from "@/components/AlertRepair";
 
 import { Panel, DataTable, Th, Td, Toolbar, Pagination, SkeletonRows, EmptyState, ErrorState, Button, Badge, RowChevron } from "@/components/ui/primitives";
 import { AlertStateMachine } from "@/components/AlertStateMachine";
 import { AlertStateBadge, SeverityBadge } from "@/components/badges";
 import { CopyId, TechValue } from "@/components/tech";
-import { useAlerts, useOutbox } from "@/lib/api/queries";
+import { useAlerts, useOutbox, useSummary } from "@/lib/api/queries";
 import { humanize, technicalLine } from "@/lib/errors";
 import { emptyAlertsHint } from "@/lib/hints";
 import { useTenant } from "@/lib/providers";
@@ -17,20 +20,17 @@ import type { AlertEvent, AlertState, PageParams } from "@/lib/api/types";
 export default function AlertsPage() {
   const [page, setPage] = useState<PageParams>({ limit: 50, offset: 0 });
   const [stateFilter, setStateFilter] = useState<AlertState | null>(null);
-  const alerts = useAlerts(page);
+  const alerts = useAlerts({ ...page, state: stateFilter ?? undefined });
+  const summary = useSummary();
   const { tenant } = useTenant();
   const [openId, setOpenId] = useState<string | null>(null);
 
-  const counts = useMemo(() => {
-    const out: Partial<Record<AlertState, number>> = {};
-    for (const a of alerts.data?.items ?? []) out[a.state] = (out[a.state] ?? 0) + 1;
-    return out;
-  }, [alerts.data]);
-
-  const rows = useMemo(() => {
-    const items = alerts.data?.items ?? [];
-    return stateFilter ? items.filter((a) => a.state === stateFilter) : items;
-  }, [alerts.data, stateFilter]);
+  function filterBy(state: AlertState | null) {
+    setPage({ ...page, offset: 0 });
+    setOpenId(null);
+    setStateFilter(state);
+  }
+  const rows = alerts.data?.items ?? [];
 
   const open = rows.find((a) => a.event_id === openId) ?? null;
 
@@ -39,23 +39,20 @@ export default function AlertsPage() {
       <header>
         <h1 className="text-lg font-semibold text-ink">告警</h1>
         <p className="mt-1 text-sm text-ink-muted">
-          P3 闭环首次在前端呈现：真实状态机、状态流转历史、以及告警投递状态。
+          选择待复核告警，查看调查摘要并确认故障或标记误报。
         </p>
       </header>
 
       <Panel title="告警状态机" subtitle="点击状态筛选下方列表">
-        {alerts.isPending ? (
+        {summary.isPending ? (
           <SkeletonRows rows={4} />
-        ) : alerts.isError ? (
-          <ErrorState {...humanize(alerts.error)} technical={technicalLine(alerts.error)} onRetry={() => alerts.refetch()} />
+        ) : summary.isError ? (
+          <ErrorState {...humanize(summary.error)} technical={technicalLine(summary.error)} onRetry={() => summary.refetch()} />
         ) : (
           <AlertStateMachine
-            counts={counts}
+            counts={summary.data.alerts_by_state}
             selected={stateFilter}
-            onSelect={(s) => {
-              setStateFilter(s);
-              setOpenId(null);
-            }}
+            onSelect={filterBy}
           />
         )}
       </Panel>
@@ -71,11 +68,11 @@ export default function AlertsPage() {
       >
         <Toolbar>
           <span className="text-xs text-ink-muted">状态：</span>
-          <FilterChip active={stateFilter === null} onClick={() => setStateFilter(null)}>
+          <FilterChip active={stateFilter === null} onClick={() => filterBy(null)}>
             全部
           </FilterChip>
           {ALERT_STATE_ORDER.map((s) => (
-            <FilterChip key={s} active={stateFilter === s} onClick={() => setStateFilter(s)}>
+            <FilterChip key={s} active={stateFilter === s} onClick={() => filterBy(s)}>
               {ALERT_STATE_LABEL[s]}
             </FilterChip>
           ))}
@@ -150,7 +147,7 @@ export default function AlertsPage() {
         )}
       </Panel>
 
-      {open && <AlertDrawer alert={open} onClose={() => setOpenId(null)} />}
+      {open && <AlertDrawer key={open.event_id} alert={open} onClose={() => setOpenId(null)} />}
     </div>
   );
 }
@@ -194,6 +191,26 @@ function CheckGlyph() {
 /** Detail drawer: summary, actions, the real transition history as a timeline,
  *  the linked investigation, and the outbox delivery status. */
 function AlertDrawer({ alert, onClose }: { alert: AlertEvent; onClose: () => void }) {
+  const cache = useQueryClient();
+  const [choice, choose] = useState<"confirmed" | "false_positive" | "repaired" | null>(null);
+  const [note,setNote] = useState("");
+  const feedback = useQuery({queryKey:["feedback",alert.event_id],
+    queryFn:({signal})=>api.feedbackHistory(alert.event_id, signal), retry:false});
+  const report = useQuery({queryKey:["alert-report",alert.investigation_id],
+    queryFn:({signal})=>api.getInvestigation(alert.investigation_id,{signal}),
+    enabled:!!alert.investigation_id,retry:false});
+  const review = useMutation({
+    mutationFn: async (kind: "confirmed" | "false_positive" | "repaired") => {
+      const result = await api.review(alert.event_id, kind, note.trim(), alert.event_revision);
+      if (!result.state_applied) throw new Error("状态已变化，请刷新");
+    },
+    onSuccess: () => {
+      void cache.invalidateQueries({ queryKey: ["alerts"] });
+      void cache.invalidateQueries({ queryKey: ["summary"] });
+      void cache.invalidateQueries({ queryKey: ["feedback"] });
+      onClose();
+    },
+  });
   const outbox = useOutbox({ status: undefined }, { limit: 500 });
 
   const related = useMemo(
@@ -253,6 +270,43 @@ function AlertDrawer({ alert, onClose }: { alert: AlertEvent; onClose: () => voi
             </dl>
           </Section>
 
+          {report.data && <Section title="调查依据">
+            {report.data.report.hypotheses.map((h,i)=><div key={i} className="mb-2 text-sm break-all">
+              <p>{h.cause} · {h.status==="supported"?"有证据支持":h.status==="unsupported"?"不支持":"待核实"}</p>
+              <p className="text-xs text-ink-muted">支持证据 {h.evidence_refs.join("、")||"无"} · 反证 {h.counter_evidence_refs.join("、")||"无"}</p>
+            </div>)}
+            {report.data.report.missing_evidence.length>0 && <p className="text-warning text-sm">缺少 {report.data.report.missing_evidence.join("、")}</p>}
+            {!report.data.report.hypotheses.length && <p className="text-sm">报告未列出故障假设</p>}
+          </Section>}
+          {report.isError && <p className="text-warning text-sm">报告暂不可用，请核对调查记录。</p>}
+          {["detected","confirmed","escalated"].includes(alert.state) && (
+            <section className="space-y-3 rounded-lg border border-warning p-4">
+              <h3 className="text-sm font-semibold">{alert.state==="detected"?"人工复核":"维修反馈"}</h3>
+              {choice ? (
+                <>
+                  <p className="text-sm">将此告警标记为{choice === "confirmed" ? "已确认故障" : choice==="repaired"?"已修复并关闭":"误报"}并记录反馈？</p>
+                  <textarea aria-label="反馈说明" value={note} className="w-full rounded border border-rule bg-panel p-2 text-sm"
+                    maxLength={2000} placeholder="复核依据、维修措施或复检结果" onChange={e=>setNote(e.target.value)} />
+                  <Button variant="primary" disabled={review.isPending} onClick={() => review.mutate(choice)}>提交反馈</Button>
+                  <Button variant="ghost" disabled={review.isPending} onClick={() => choose(null)}>取消</Button>
+                </>
+              ) : (
+                <div className="flex gap-2">
+                  {alert.state==="detected"?<>
+                    <Button onClick={() => choose("confirmed")}>确认故障</Button>
+                    <Button onClick={() => choose("false_positive")}>标记误报</Button>
+                  </>:<AlertRepair alert={alert} close={()=>choose("repaired")}/>}
+                </div>
+              )}
+              {review.isError && <p role="alert" className="text-warning">提交失败，请刷新并核对告警状态。</p>}
+            </section>
+          )}
+          {feedback.isError&&<p className="text-warning text-sm">暂无可用的反馈记录。</p>}
+          {!!feedback.data?.items.length&&<Section title="复核与维修记录">
+            {feedback.data.items.map((f,i)=><p key={i} className="text-sm break-words">
+              {new Date(f.created_at*1000).toLocaleString("zh-CN")} · {f.kind==="repaired"?"已修复":f.kind==="confirmed"?"确认故障":f.kind==="false_positive"?"误报":"无需处理"} {f.note}
+            </p>)}
+          </Section>}
           {alert.recommended_actions.length > 0 && (
             <Section title="建议动作">
               <ul className="space-y-1.5 text-sm text-ink">

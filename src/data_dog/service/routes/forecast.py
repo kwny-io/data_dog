@@ -4,6 +4,8 @@
 """
 from __future__ import annotations
 
+from collections import defaultdict
+from math import isfinite
 from typing import Any
 
 from fastapi import APIRouter, Depends, HTTPException
@@ -15,6 +17,45 @@ from ...storage.db import session_scope
 from ..deps import require_tenant
 
 router = APIRouter()
+
+
+@router.get("/v1/forecast/overview", tags=["forecast"])
+def forecast_overview(tenant: str = Depends(require_tenant)) -> dict[str, Any]:
+    """仿真回放的阈值预警。时间均相对最后一条有效样本，绝不触发通知。"""
+    with session_scope(tenant_id=tenant) as s:
+        return summarize_forecasts(repo.recent_telemetry(s, tenant_id=tenant, limit=2000))
+
+
+def summarize_forecasts(rows: list[dict[str, Any]]) -> dict[str, Any]:
+    from ...data_plane.forecast import forecast_to_threshold, series_from_rows
+    points = 120
+    horizon = settings.forecast_horizon_h()
+    minimum = settings.forecast_min_samples()
+    thresholds = settings.forecast_thresholds()
+    groups: dict[tuple[str, str], list[dict[str, Any]]] = defaultdict(list)
+    for row in rows:
+        groups[row["device_sn"], row["component_ref"]].append(row)
+    items = []
+    for (device, component), batch in groups.items():
+        for signal, threshold in thresholds.items():
+            if not isfinite(threshold):
+                continue
+            # 等时点取最后摄取的值，重复回放不能虚增样本量。
+            series = sorted(dict(series_from_rows(batch[::-1], signal)).items())[-points:]
+            if not series:
+                continue
+            fc = forecast_to_threshold(
+                series, threshold, signal=signal, min_samples=minimum,
+                min_confidence=settings.forecast_min_conf(), horizon_hours=horizon)
+            status = ("exceeded" if fc.current >= threshold else
+                      "warning" if fc.eta_hours is not None else
+                      "insufficient" if fc.n_samples < minimum else "no_eta")
+            items.append({**fc.to_dict(), "device_sn": device, "component_ref": component,
+                          "status": status, "last_sample": series[-1][0]})
+    order = {"exceeded": 0, "warning": 1, "insufficient": 2, "no_eta": 3}
+    items.sort(key=lambda x: (order[x["status"]], x["eta_hours"] or 0, -x["last_sample"]))
+    return {"ok": True, "items": items, "rows": len(rows),
+            "points": points, "min_samples": minimum, "horizon_hours": horizon}
 
 
 @router.get("/v1/devices/{device_sn}/forecast", tags=["forecast"])
@@ -75,7 +116,8 @@ def get_candidate_forecast(
                 cand["device_sn"], "signal": signal, "metric": metric,
                 "forecast": None,
                 "reason": "该信号未配阈值（DD_FORECAST_THRESHOLDS），不预测"}
-    series = series_from_rows(rows, metric)
+    series = series_from_rows([r for r in rows if r["component_ref"] == cand["component_ref"]],
+                              metric)
     fc = forecast_to_threshold(
         series, threshold, signal=signal,
         min_samples=settings.forecast_min_samples(),

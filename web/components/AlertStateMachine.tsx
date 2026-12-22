@@ -105,7 +105,7 @@ export function AlertStateMachine({
               />
             ))}
             <span className="text-[11px] text-ink-faint">
-              检测后被静默 / 驳回的候选止步于此，仍可回到已检测
+              被抑制或驳回的告警可以重新进入待复核状态
             </span>
           </div>
         </div>
@@ -139,7 +139,7 @@ export function AlertStateMachine({
         <p className="flex flex-wrap items-center gap-x-2.5 gap-y-1 text-ink-faint">
           <span>合法流转：</span>
           <span className="whitespace-nowrap">
-            已检测→确认→已确认→升级→已升级→恢复→恢复中→解决→已解决→关闭→已关闭
+            待复核 → 已确认 → 已升级 → 恢复中 → 已解决 → 已关闭
           </span>
           {OFF_RAIL.map((e, i) => (
             <span key={i} className="whitespace-nowrap">

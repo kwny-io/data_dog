@@ -458,9 +458,35 @@ export const api = {
     );
   },
 
-  listAlerts(page?: PageParams, opts?: { signal?: AbortSignal }) {
+  runs(opts?: { signal?: AbortSignal }) {
+    return request<Page<import("./types").InvestigationRun>>("/v1/investigations/runs", {
+      ...opts, query: { limit: 200 },
+    }).then(requireArray);
+  },
+
+  forecasts(opts?: { signal?: AbortSignal }) {
+    return request<import("./types").ForecastOverview>("/v1/forecast/overview", opts);
+  },
+
+  feedbackHistory(id: string, signal?: AbortSignal) {
+    return request<{items:{kind:string;note:string;created_at:number}[]}>(
+      `/v1/alerts/${encodeURIComponent(id)}/feedback`, { signal });
+  },
+
+  feedbackStats(signal?: AbortSignal) {
+    return request<{rows:{event_id:string;kind:string;agent_disposition:string|null;threshold_hit:boolean}[]}>(
+      "/v1/eval/feedback", {signal});
+  },
+
+  review(event_id: string, kind: "confirmed" | "false_positive" | "repaired", note: string, revision: number) {
+    return request<{ state_applied: string | null }>("/v1/feedback", {
+      method: "POST", body: { event_id, kind, note, revision },
+    });
+  },
+
+  listAlerts(page?: PageParams & { state?: string }, opts?: { signal?: AbortSignal }) {
     return request<Page<import("./types").AlertEvent>>("/v1/alerts", {
-      query: pageQuery(page),
+      query: { ...pageQuery(page), state: page?.state },
       signal: opts?.signal,
     }).then(requireArray);
   },

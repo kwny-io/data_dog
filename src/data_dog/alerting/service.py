@@ -93,8 +93,10 @@ class AlertReportingService:
             )
             lc = AlertLifecycle(event)
             self._episodes[ikey] = lc
-            # 策略门通过即 Confirmed（若含厂商严重码则直接升级到 escalated 由调用方决定）
-            lc.transition("confirmed", reason="策略门通过")
+            if report.get("disposition") != "needs_human_review":
+                lc.transition("confirmed", reason="策略门通过")
+            else:
+                event.history[-1]["reason"] = "等待人工复核"
         else:
             lc = existing
             event = lc.event

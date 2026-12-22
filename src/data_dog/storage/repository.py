@@ -393,11 +393,14 @@ def get_alert(session: Session, event_id: str, *,
 
 
 def list_alerts(session: Session, *, tenant_id: str,
+                state: str | None = None,
                 limit: int | None = None,
                 offset: int = 0) -> list[dict[str, Any]]:
     q = (session.query(M.AlertRow)
          .filter(M.AlertRow.tenant_id == tenant_id)
          .order_by(M.AlertRow.created_at, M.AlertRow.event_id))
+    if state is not None:
+        q = q.filter(M.AlertRow.state == state)
     return _page(q, limit, offset)
 
 
@@ -509,8 +512,18 @@ def list_feedback_with_report(session: Session, *, tenant_id: str
          .filter(M.AlertFeedbackRow.tenant_id == tenant_id)
          .order_by(M.AlertFeedbackRow.created_at))
     out: list[dict[str, Any]] = []
-    for fb, alert, report in q.all():
+    feedback = q.all()
+    refs = sorted({cid for _, _, report in feedback if report
+                   for cid in report.candidate_refs or []})
+    triggered = set()
+    for start in range(0, len(refs), 400):
+        c = M.CandidateRow
+        rules = session.query(c.candidate_id, c.rule_matches).filter(
+            c.tenant_id == tenant_id, c.candidate_id.in_(refs[start:start + 400]))
+        triggered.update(cid for cid, matches in rules if matches)
+    for fb, alert, report in feedback:
         out.append({
+            "threshold_hit": bool(report and triggered.intersection(report.candidate_refs or [])),
             "event_id": fb.event_id,
             "kind": fb.kind,
             "note": fb.note,
@@ -637,6 +650,38 @@ def count_cross_day_duplicates(session: Session, *, tenant_id: str | None = None
     q = (q.group_by(M.TelemetryEventRow.tenant_id, M.TelemetryEventRow.event_id)
           .having(func.count() > 1))
     return [(str(t), str(e), int(n)) for t, e, n in q.all()]
+
+
+def investigation_window(session: Session, *, tenant_id: str,
+                         candidate: dict[str, Any]) -> list[dict[str, Any]]:
+    """只读取候选时间窗与同部件前一条参照。保留同窗其他部件供关联调查。"""
+    t = M.TelemetryEventRow
+    start, end = candidate["window_start"], candidate["window_end"]
+    comp = candidate["component_ref"]
+    if not start or not end or end < start:
+        return []
+    q = (session.query(t.component_ref, t.occurred_at, t.metrics)
+         .filter(t.tenant_id == tenant_id, t.device_sn == candidate["device_sn"]))
+    rows = [dict(r._mapping) for r in q.filter(t.occurred_at.between(start, end))
+            .order_by(t.occurred_at, t.created_at, t.event_id)]
+    # 没有命中时不能把旧读数当成当前证据。
+    # query_telemetry 使用最新两个采样点。窗口已含两点时无需再查历史参照。
+    if sum(r["component_ref"] == comp for r in rows) == 1:
+        prior = (q.filter(t.component_ref == comp, t.occurred_at < start)
+                 .order_by(t.occurred_at.desc(), t.created_at.desc(), t.event_id.desc())
+                 .first())
+        if prior is not None:
+            rows.insert(0, dict(prior._mapping))
+    return rows
+
+
+def recent_telemetry(session: Session, *, tenant_id: str, limit: int) -> list[dict[str, Any]]:
+    """预警面板只扫描最近一批遥测，按摄取时间取样，按事件时间计算。"""
+    t = M.TelemetryEventRow
+    rows = (session.query(t.device_sn, t.component_ref, t.occurred_at, t.metrics)
+            .filter(t.tenant_id == tenant_id, ~t.device_sn.startswith("fleet.live."))
+            .order_by(t.created_at.desc(), t.event_id.desc()).limit(limit))
+    return [dict(r._mapping) for r in rows]
 
 
 def list_telemetry(session: Session, *, tenant_id: str,

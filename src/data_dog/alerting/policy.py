@@ -80,16 +80,16 @@ class ReportPolicyGate:
         reasons: list[str] = []
 
         # ---- 门控（失败关闭）：证据完整性 ----
-        evidence_refs = list(s.get("evidence_refs") or report.get("counter_evidence_refs") or [])
+        refs = s.get("evidence_refs")
+        evidence_refs = [r for r in refs if isinstance(r, str) and r.strip()] if isinstance(
+            refs, (list, tuple)) else []
         # 证据主要看候选侧的 evidence_refs；由调用方放进 signals
         if self.t.require_evidence and not evidence_refs:
             return PolicyDecision(False, suppressed_reason="证据引用缺失（失败关闭）")
 
         # ---- 已存在活动事件 → 走"更新/升级"，不新建（§14.3）----
         if s.get("has_active_episode"):
-            return PolicyDecision(
-                True, severity=_resolve_severity(report, s),
-                reasons=["同一 Episode 已存在活动事件 → 更新/升级而非新建"])
+            reasons.append("同一 Episode 已存在活动事件 → 更新/升级而非新建")
 
         # ---- 条件①：厂商明确严重错误码 / 安全规则 ----
         severe = set(s.get("vendor_severe_codes") or []) & _VENDOR_SEVERE_CODES

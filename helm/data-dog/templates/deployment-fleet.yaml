@@ -1,0 +1,98 @@
+{{- if .Values.fleet.enabled }}
+{{- $tenant := required "fleet.tenant required" (.Values.fleet.tenant | trim) }}
+{{- $prefix := required "fleet.mqttPrefix required" (.Values.fleet.mqttPrefix | trim) }}
+{{- if not (regexMatch "^/?[A-Za-z0-9_.-]+(/[A-Za-z0-9_.-]+)*/$" $prefix) }}
+{{- fail "fleet.mqttPrefix must be a tenant-specific topic prefix ending in /" }}
+{{- end }}
+{{- if not (has .Values.config.DD_STATE_BACKEND (list "postgres" "redis")) }}
+{{- fail "fleet collectors require shared config.DD_STATE_BACKEND (postgres or redis)" }}
+{{- end }}
+{{- if lt (int .Values.fleet.capacity) 1 }}
+{{- fail "fleet.capacity must be positive" }}
+{{- end }}
+{{- $sharedSecret := .Values.secret.existingSecret }}
+{{- if and (not $sharedSecret) .Values.secret.create }}
+{{- $sharedSecret = printf "%s-secret" (include "data-dog.fullname" .) }}
+{{- end }}
+{{- $brokerSecret := .Values.fleet.mqttSecretName }}
+{{- if and (not $brokerSecret) (not .Values.config.DD_STREAM_MQTT_URL) }}
+{{- $brokerSecret = required "provide fleet.mqttSecretName or DD_STREAM_MQTT_URL in the shared Secret or config" $sharedSecret }}
+{{- end }}
+{{- if and (not $sharedSecret) (not .Values.config.DD_DATABASE_URL) }}
+{{- fail "fleet requires a shared PostgreSQL DD_DATABASE_URL in the chart Secret or config" }}
+{{- end }}
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: {{ include "data-dog.fullname" . }}-fleet
+  labels:
+    {{- include "data-dog.labels" . | nindent 4 }}
+    app.kubernetes.io/component: fleet
+spec:
+  replicas: {{ .Values.fleet.replicas }}
+  selector:
+    matchLabels:
+      {{- include "data-dog.selectorLabels" . | nindent 6 }}
+      app.kubernetes.io/component: fleet
+  template:
+    metadata:
+      labels:
+        {{- include "data-dog.selectorLabels" . | nindent 8 }}
+        app.kubernetes.io/component: fleet
+      annotations:
+        checksum/config: {{ include (print $.Template.BasePath "/configmap.yaml") . | sha256sum }}
+    spec:
+      serviceAccountName: {{ include "data-dog.serviceAccountName" . }}
+      {{- with .Values.imagePullSecrets }}
+      imagePullSecrets:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 10001
+        fsGroup: 10001
+        seccompProfile:
+          type: RuntimeDefault
+      containers:
+        - name: fleet
+          image: {{ include "data-dog.image" . }}
+          imagePullPolicy: {{ .Values.image.pullPolicy }}
+          command: ["python", "-m", "data_dog.fleet_worker"]
+          args: ["--tenant", {{ $tenant | quote }}]
+          envFrom:
+            {{- include "data-dog.envFrom" . | nindent 12 }}
+          env:
+            {{- if $brokerSecret }}
+            - name: DD_STREAM_MQTT_URL
+              valueFrom:
+                secretKeyRef:
+                  name: {{ $brokerSecret | quote }}
+                  key: DD_STREAM_MQTT_URL
+            {{- end }}
+            {{- if and $sharedSecret (not .Values.config.DD_DATABASE_URL) }}
+            - name: DD_DATABASE_URL
+              valueFrom:
+                secretKeyRef:
+                  name: {{ $sharedSecret | quote }}
+                  key: DD_DATABASE_URL
+            {{- end }}
+            {{- if and (eq .Values.config.DD_STATE_BACKEND "redis") (not .Values.config.DD_REDIS_URL) }}
+            - name: DD_REDIS_URL
+              valueFrom:
+                secretKeyRef:
+                  name: {{ required "Redis requires DD_REDIS_URL in the shared Secret or config" $sharedSecret | quote }}
+                  key: DD_REDIS_URL
+            {{- end }}
+            - name: DD_FLEET_DDS_DEVICE
+              value: ""
+            - name: DD_FLEET_MQTT_PREFIX
+              value: {{ $prefix | quote }}
+            - name: DD_FLEET_CAPACITY
+              value: {{ .Values.fleet.capacity | quote }}
+          resources:
+            {{- toYaml .Values.fleet.resources | nindent 12 }}
+          securityContext:
+            allowPrivilegeEscalation: false
+            capabilities:
+              drop: ["ALL"]
+{{- end }}

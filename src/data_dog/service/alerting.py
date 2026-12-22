@@ -29,6 +29,7 @@ event_id → 是**更新**（revision 递增）而非新建——这正是多副
 """
 from __future__ import annotations
 
+from datetime import datetime
 from typing import Any
 
 from sqlalchemy.orm import Session
@@ -42,6 +43,8 @@ from ..alerting.outbox import (
 )
 from ..alerting.policy import ReportPolicyGate
 from ..alerting.saas import SaaSTestAdapter
+from ..correlation import component_power_domain
+from ..data_plane.candidate import _parse_time
 from ..schemas.events import CandidateEvent
 from ..storage import repository as repo
 
@@ -58,16 +61,66 @@ def vendor_codes_from_rules(rule_matches: list[str]) -> list[str]:
                    if r in _RULE_TO_VENDOR_CODE})
 
 
+def _window_evidence(row: dict[str, Any]) -> list[str]:
+    """metricwin 引用必须对应本条候选内实际保存的观测值。"""
+    ref = f"metricwin://{row['candidate_id']}"
+    if ref not in (row.get("evidence_refs") or []) or not row.get("sample_count", 0) > 0:
+        return []
+    if not any(isinstance(e, dict) and e.get("key") and e.get("to_value") is not None
+               for e in row.get("evidence") or []):
+        return []
+    return [ref]
+
+
 def build_signals(cand: CandidateEvent) -> dict[str, Any]:
     """从候选组装策略门所需的补充信号（证据引用 + 严重度 + 厂商严重码）。"""
     s: dict[str, Any] = {
-        "evidence_refs": list(cand.evidence_refs) or [f"metricwin://{cand.candidate_id}"],
+        "evidence_refs": _window_evidence(cand.to_dict()),
         "candidate_severities": [cand.severity_hint],
     }
     codes = vendor_codes_from_rules(list(cand.rule_matches or []))
     if codes:
         s["vendor_severe_codes"] = codes
     return s
+
+
+def _related_signals(session: Session, tenant_id: str, cand: CandidateEvent,
+                     signals: dict[str, Any]) -> None:
+    """只认同租户、同设备、截至当前窗口已完成且有证据的候选。"""
+    start, end = _parse_time(cand.window_start), _parse_time(cand.window_end)
+    if not signals["evidence_refs"] or not start or not end or start > end:
+        return
+    # 与数据面默认 5 秒合并窗口一致。前一个窗口结束后最多容许一个窗口的间隔。
+    previous: list[tuple[datetime, datetime, str, str]] = []
+    domain = component_power_domain(cand.component_ref)
+    linked = []
+    for row in repo.list_candidates(session, tenant_id=tenant_id, device_sn=cand.device_sn):
+        if row["candidate_id"] == cand.candidate_id:
+            continue
+        a, b = _parse_time(row["window_start"]), _parse_time(row["window_end"])
+        if not a or not b or a > b or b > end or not _window_evidence(row):
+            continue
+        if row["component_ref"] == cand.component_ref and row["signal"] == cand.signal:
+            if b < start:
+                previous.append((b, a, row["candidate_id"], _window_evidence(row)[0]))
+        elif (abs((start - a).total_seconds()) <= 300
+              and component_power_domain(row["component_ref"]) == domain
+              and row["severity_hint"] in {"warning", "critical"}):
+            linked.append(row["candidate_id"])
+            signals["candidate_severities"].append(row["severity_hint"])
+            signals["evidence_refs"].extend(_window_evidence(row))
+    cursor = start
+    hits = 1
+    for b, a, _, ref in sorted(previous, reverse=True):
+        gap = (cursor - b).total_seconds()
+        if gap <= 0:
+            continue
+        if gap > 10:
+            break
+        hits += 1
+        signals["evidence_refs"].append(ref)
+        cursor = a
+    signals.update(window_hits=hits, linked_candidates=len(linked))
 
 
 def _row_to_alert_event(row: dict[str, Any]) -> AlertEvent:
@@ -104,7 +157,7 @@ def report_alert(
     """调查结论 → 策略门 → 正式事件 → outbox（全部落库）。返回结果摘要。
 
     幂等：同一 Episode（同一 investigation_id/component）反复调用得到**同一
-    event_id**；首次为新建（detected→confirmed），其后为更新（revision 递增，
+    event_id**；首次为新建（待复核停在 detected），其后为更新（revision 递增，
     状态不变，除非策略门判定需升级）。因此可安全地重放/重试。
     """
     gate = gate or ReportPolicyGate()
@@ -118,6 +171,7 @@ def report_alert(
     existing = repo.get_alert(session, event_id, tenant_id=tenant_id)
 
     signals = build_signals(cand)
+    _related_signals(session, tenant_id, cand, signals)
     # 已有活动 Episode → 告诉策略门"走更新/升级"，不新建（§14.3）
     if existing is not None and existing.get("state") in ACTIVE_STATES:
         signals["has_active_episode"] = True
@@ -127,10 +181,10 @@ def report_alert(
         return {"reported": False, "event_id": event_id,
                 "decision": decision.to_dict(), "delivered": False}
 
-    detected_at = str(report.get("detected_at", "") or "")
+    detected_at = str(report.get("detected_at") or cand.window_end)
 
     if existing is None:
-        # 新建：detected → confirmed（策略门通过）。history 由 AlertLifecycle 维护。
+        # 允许投递待复核事件，保留警报严重度，人工确认前不升级状态。
         event = AlertEvent(
             event_id=event_id, idempotency_key=ikey, device_ref=device_ref,
             component_ref=cand.component_ref, event_type=event_type,
@@ -143,14 +197,18 @@ def report_alert(
             policy_version=decision.policy_version,
         )
         lc = AlertLifecycle(event)                 # 追加 created 历史
-        lc.transition("confirmed", reason="策略门通过")
+        if report.get("disposition") == "needs_human_review":
+            event.history[-1]["reason"] = "等待人工复核"
+        else:
+            lc.transition("confirmed", reason="策略门通过")
         revision = event.event_revision
     else:
         # 更新：沿用既有 event_id，不改状态，仅递增 revision 并追加审计历史
         event = _row_to_alert_event(existing)
         event.severity = decision.severity
         event.summary = str(report.get("summary", "")) or event.summary
-        event.confidence = float(report.get("confidence", 0.0) or event.confidence)
+        if report.get("confidence") is not None:
+            event.confidence = float(report["confidence"])
         event.recommended_actions = list(
             report.get("recommended_actions", []) or event.recommended_actions)
         event.event_revision += 1
@@ -209,8 +267,8 @@ def notify_alert(tenant_id: str, event_id: str) -> dict[str, Any]:
         alert = repo.get_alert(s, event_id, tenant_id=tenant_id)
     if alert is None:
         return {"dispatched": False, "reason": "no_alert"}
-    return EscalationEngine().dispatch(
-        tenant_id=tenant_id, alert=alert).to_dict() | {"dispatched": True}
+    result = EscalationEngine().dispatch(tenant_id=tenant_id, alert=alert)
+    return result.to_dict() | {"dispatched": result.ok}
 
 
 def _payload(event: AlertEvent, decision: Any) -> dict[str, Any]:

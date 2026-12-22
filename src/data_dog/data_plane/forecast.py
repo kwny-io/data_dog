@@ -26,6 +26,7 @@ from __future__ import annotations
 
 from collections.abc import Sequence
 from dataclasses import dataclass
+from math import isfinite
 from statistics import median
 
 _METHOD = "theil-sen+residual"
@@ -47,7 +48,7 @@ class DegradationForecast:
 
     def to_dict(self) -> dict[str, object]:
         return {
-            "signal": self.signal, "current": self.current,
+            "signal": self.signal, "current": self.current if isfinite(self.current) else None,
             "threshold": self.threshold, "slope_per_hour": self.slope_per_hour,
             "eta_hours": self.eta_hours, "eta_lo_hours": self.eta_lo_hours,
             "eta_hi_hours": self.eta_hi_hours, "confidence": self.confidence,
@@ -179,7 +180,7 @@ def series_from_rows(
             v = float(metrics[signal])
         except (TypeError, ValueError):
             continue
-        if v != v:                         # NaN
+        if not isfinite(v):
             continue
         out.append((dt.timestamp(), v))
     out.sort(key=lambda p: p[0])

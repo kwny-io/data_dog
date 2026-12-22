@@ -38,6 +38,8 @@ def ingest_telemetry(
     if len(events) > 1000:
         raise HTTPException(status_code=422, detail="单批 events 上限 1000 条")
 
+    if str(auth["device_sn"]).startswith("fleet."):
+        raise HTTPException(409, "已登记设备请使用 /v1/fleet/collect 接口")
     plane = _state.new_plane()
     if plane is None:
         _state.rejected_requests += 1

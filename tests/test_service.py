@@ -918,7 +918,8 @@ def test_investigation_creates_alert(client, monkeypatch):
     # 端点如实回报 P3 结果
     assert body["alerting"]["reported"] is True, body["alerting"]
     assert body["alerting"]["event_id"]
-    assert body["alerting"]["event_state"] == "confirmed"
+    assert body["report"]["disposition"] == "needs_human_review"
+    assert body["alerting"]["event_state"] == "detected"
     assert body["alerting"]["new"] is True
 
     # 告警可查，且租户作用域内可见
@@ -932,7 +933,21 @@ def test_investigation_creates_alert(client, monkeypatch):
 
     # summary 的 alerts_by_state 不再恒空
     summ = client.get("/v1/summary", headers=_Q).json()
-    assert summ["alerts_by_state"].get("confirmed") == 1
+    assert summ["alerts_by_state"].get("detected") == 1
+    result = client.post("/v1/feedback", headers=_Q, json={
+        "event_id": ev["event_id"], "kind": "confirmed"})
+    assert result.json()["state_now"] == "confirmed"
+    assert client.get("/v1/summary", headers=_Q).json()["alerts_by_state"] == {"confirmed": 1}
+    current = result.json()["alert"]["event_revision"]
+    repair = {"event_id": ev["event_id"], "kind": "repaired", "note": "复测通过",
+              "revision": current}
+    assert client.post("/v1/feedback", headers=_Q, json=repair).json()["state_now"] == "closed"
+    assert client.post("/v1/feedback", headers=_Q, json=repair).status_code == 409
+    labels = client.get("/v1/eval/feedback", headers=_Q).json()["rows"]
+    assert len(labels) == 2 and all(r["threshold_hit"] for r in labels)
+    assert labels[-1]["note"] == "复测通过"
+    log = client.get("/v1/investigations/runs", headers=_Q).json()["items"][0]
+    assert set(log["usage"]["phases_ms"]) == {"evidence", "prepare", "investigate", "report_and_alert"}
 
 
 def test_investigation_repeat_is_update_not_new(client, monkeypatch):

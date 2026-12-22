@@ -344,3 +344,41 @@ export interface Summary {
   resolver_ready: boolean;
   auth_enabled: boolean;
 }
+
+export interface InvestigationRun {
+  run_id: string;
+  candidate_id: string;
+  created_at: number;
+  duration_ms: number;
+  model: string;
+  status: "succeeded" | "failed" | "cancelled";
+  usage: {
+    phases_ms?: Partial<Record<"evidence" | "prepare" | "investigate" | "report_and_alert", number>>;
+    prompt_tokens?: number;
+    completion_tokens?: number;
+    total_tokens?: number;
+    cost_estimated?: boolean;
+    cost_usd?: number;
+    duration_ms?: number;
+  };
+}
+
+export interface ForecastOverview {
+  rows: number;
+  points: number;
+  horizon_hours: number;
+  min_samples: number;
+  items: {
+    device_sn: string;
+    component_ref: string;
+    signal: string;
+    current: number;
+    threshold: number;
+    n_samples: number;
+    last_sample: number;
+    eta_hours: number | null;
+    eta_lo_hours: number | null;
+    eta_hi_hours: number | null;
+    status: "warning" | "exceeded" | "insufficient" | "no_eta";
+  }[];
+}

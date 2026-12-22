@@ -12,6 +12,8 @@ import clsx from "clsx";
 
 const NAV = [
   { href: "/", label: "仪表盘", hint: "服务健康与业务量" },
+  { href: "/devices", label: "设备", hint: "接入、回放与节点" },
+  { href: "/maintenance", label: "维修", hint: "派工与复检" },
   { href: "/investigate", label: "调查台", hint: "候选 → 调查 → 报告" },
   { href: "/alerts", label: "告警", hint: "状态机与投递" },
   { href: "/operators", label: "算子", hint: "检测算子清单" },

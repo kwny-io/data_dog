@@ -107,7 +107,7 @@ export const ALERT_STATE_ORDER: AlertState[] = [
 ];
 
 export const ALERT_STATE_LABEL: Record<AlertState, string> = {
-  detected: "已检测",
+  detected: "待复核",
   confirmed: "已确认",
   escalated: "已升级",
   recovering: "恢复中",
@@ -123,7 +123,7 @@ export interface AlertStateStyle {
 }
 
 export const ALERT_STATE_STYLE: Record<AlertState, AlertStateStyle> = {
-  detected: { tone: "warning", zh: "已检测" },
+  detected: { tone: "warning", zh: "待复核" },
   confirmed: { tone: "critical", zh: "已确认" },
   escalated: { tone: "critical", zh: "已升级" },
   recovering: { tone: "primary", zh: "恢复中" },

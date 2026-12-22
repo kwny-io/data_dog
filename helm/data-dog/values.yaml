@@ -206,6 +206,19 @@ partition:
   backoffLimit: 3
   resources: {}
 
+# ---- 单租户 MQTT 设备采集，使用共享 PostgreSQL 与外部状态后端 ----
+# 镜像需包含 mqtt 可选依赖。使用独立于 stream 消费者的主题范围。
+fleet:
+  enabled: false
+  replicas: 2
+  tenant: ""
+  # 每个租户独占一个以 / 结尾的前缀，例如 site-a/go2/
+  mqttPrefix: ""
+  # 指向包含 DD_STREAM_MQTT_URL 的外部 Secret。留空时沿用共享配置。
+  mqttSecretName: ""
+  capacity: 24
+  resources: {}
+
 # ---- 数据保留清理（④）：删过期数据。与分区维护**刻意分开**（结构变更 vs 删数据）----
 retention:
   enabled: false

@@ -84,12 +84,14 @@ def list_candidates(
 @router.get("/v1/alerts", tags=["query"])
 def list_alerts(
     tenant: str = Depends(require_tenant),
+    state: str | None = Query(default=None, max_length=40),
     limit: int = Query(default=_DEFAULT_PAGE_SIZE, ge=1, le=_MAX_PAGE_SIZE),
     offset: int = Query(default=0, ge=0),
 ) -> dict[str, Any]:
     with session_scope() as s:
-        rows = repo.list_alerts(s, tenant_id=tenant, limit=limit, offset=offset)
-        total = repo.count_rows(s, M.AlertRow, tenant_id=tenant)
+        rows = repo.list_alerts(s, tenant_id=tenant, state=state, limit=limit, offset=offset)
+        total = repo.count_rows(s, M.AlertRow, tenant_id=tenant,
+                                **({"state": state} if state is not None else {}))
     return {"ok": True, "count": len(rows), "total": total,
             "limit": limit, "offset": offset,
             "has_more": offset + len(rows) < total, "items": rows}
@@ -132,8 +134,7 @@ def get_candidate_evidence(
         cand = repo.get_candidate(s, candidate_id, tenant_id=tenant)
         if cand is None:
             raise HTTPException(status_code=404, detail="候选不存在")
-        rows = repo.list_telemetry(s, tenant_id=tenant,
-                                   device_sn=cand["device_sn"])
+        rows = repo.investigation_window(s, tenant_id=tenant, candidate=cand)
 
     bridge = RepoEvidenceBridge(rows, device_sn=cand["device_sn"])
     tel = bridge.query_telemetry(

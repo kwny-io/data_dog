@@ -5,7 +5,11 @@ import { useMemo } from "react";
 
 import { Panel, MetricTile, EmptyState, ErrorState, SkeletonRows, Button } from "@/components/ui/primitives";
 import { AlertStateMachine } from "@/components/AlertStateMachine";
-import { useAlerts, useMetrics, useSummary } from "@/lib/api/queries";
+import { useMetrics, useSummary } from "@/lib/api/queries";
+import { InvestigationBoard, ForecastBoard } from "@/components/OperationsBoard";
+import { DeviceCheck } from "@/components/DeviceCheck";
+import { DeviceStudio } from "@/components/DeviceStudio";
+import { FleetSummary } from "@/components/FleetSummary";
 import { humanize, technicalLine } from "@/lib/errors";
 import {
   histogramQuantile,
@@ -15,13 +19,11 @@ import {
   parseMetrics,
 } from "@/lib/metrics";
 import { ALERT_STATE_ORDER, isActiveAlert } from "@/lib/domain";
-import type { AlertState } from "@/lib/api/types";
 import { RequestTrend, type TrendPoint } from "@/components/charts";
 
 export default function DashboardPage() {
   const metrics = useMetrics();
   const summary = useSummary();
-  const alerts = useAlerts({ limit: 500 });
 
   const samples = useMemo(() => (metrics.data ? parseMetrics(metrics.data) : []), [metrics.data]);
 
@@ -37,18 +39,10 @@ export default function DashboardPage() {
     [samples],
   );
 
-  const alertCounts = useMemo(() => {
-    const items = alerts.data?.items ?? [];
-    const out: Partial<Record<AlertState, number>> = {};
-    for (const a of items) out[a.state] = (out[a.state] ?? 0) + 1;
-    return out;
-  }, [alerts.data]);
-
-  const activeAlerts = useMemo(
-    () =>
-      (alerts.data?.items ?? []).filter((a) => isActiveAlert(a.state)).length,
-    [alerts.data],
-  );
+  const alertCounts = summary.data?.alerts_by_state;
+  const activeAlerts = alertCounts
+    ? ALERT_STATE_ORDER.filter(isActiveAlert).reduce((n, state) => n + (alertCounts[state] ?? 0), 0)
+    : undefined;
 
   const outboxPending =
     summary.data?.outbox_pending ??
@@ -59,6 +53,11 @@ export default function DashboardPage() {
   return (
     <div className="apple-ui stagger space-y-5">
       <PageHeading />
+      <FleetSummary />
+      <DeviceStudio />
+      <InvestigationBoard />
+      <ForecastBoard />
+      <DeviceCheck />
 
       {/* Metric row. P95 leads: it is the one number an operator is here to
           read, and it is the only one with a threshold to fail. It sits bare on
@@ -86,9 +85,9 @@ export default function DashboardPage() {
           />
           <MetricTile
             label="活动告警"
-            value={activeAlerts}
-            tone={activeAlerts > 0 ? "warning" : "confirmed"}
-            hint="已检测 / 已确认 / 已升级 / 恢复中"
+            value={activeAlerts ?? "—"}
+            tone={activeAlerts === undefined ? "primary" : activeAlerts > 0 ? "warning" : "confirmed"}
+            hint={alertCounts ? `其中 ${alertCounts.detected ?? 0} 条待复核` : "等待全量统计"}
           />
           <MetricTile
             label="待投递告警"
@@ -101,7 +100,7 @@ export default function DashboardPage() {
 
       {/* Trend */}
       <Panel
-        title="请求量趋势"
+        title="请求状态分布"
         subtitle="按请求状态码分类的累计计数"
         actions={
           metrics.isFetching ? <span className="text-[11px] text-ink-faint">刷新中…</span> : null
@@ -136,17 +135,17 @@ export default function DashboardPage() {
       <div className="grid grid-cols-1 gap-5 xl:grid-cols-[1.6fr_1fr]">
         <Panel
           title="告警状态分布"
-          subtitle="当前各状态的告警数量 · 点击状态可跳转筛选"
+          subtitle="全量告警 · 点击进入告警管理"
         >
-          {alerts.isPending ? (
+          {summary.isPending ? (
             <SkeletonRows rows={4} />
-          ) : alerts.isError ? (
+          ) : summary.isError ? (
             <ErrorState
-              {...humanize(alerts.error)}
-              technical={technicalLine(alerts.error)}
-              onRetry={() => alerts.refetch()}
+              {...humanize(summary.error)}
+              technical={technicalLine(summary.error)}
+              onRetry={() => summary.refetch()}
             />
-          ) : (alerts.data?.items.length ?? 0) === 0 ? (
+          ) : !alertCounts || Object.values(alertCounts).every((n) => !n) ? (
             <EmptyState
               title="暂无告警"
               hint="当候选异常经 P3 策略门判定为需上报时，会在这里出现，并携带完整的状态流转历史。"
@@ -221,7 +220,7 @@ function PageHeading() {
     <div className="flex items-end justify-between gap-4">
       <div>
         <h1 className="text-lg font-semibold text-ink">仪表盘</h1>
-        <p className="mt-1 text-sm text-ink-muted">一眼看服务健康与业务量。</p>
+        <p className="mt-1 text-sm text-ink-muted">仿真回放 · 调查记录与阈值预警 · 每 30 秒刷新</p>
       </div>
     </div>
   );

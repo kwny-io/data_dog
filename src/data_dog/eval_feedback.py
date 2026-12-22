@@ -33,6 +33,7 @@ from typing import Any
 # 人工判定 → 评估真值。no_action 刻意不在表内（不作标签）。
 _HUMAN_TO_TRUTH: dict[str, str] = {
     "false_positive": "rejected",
+    "confirmed": "confirmed",
     "repaired": "confirmed",
 }
 

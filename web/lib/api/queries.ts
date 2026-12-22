@@ -131,11 +131,28 @@ export function useCandidateRefs(
 
 // ------------------------------------------------------------------ alerts
 
-export function useAlerts(page: PageParams): UseQueryResult<import("./types").Page<AlertEvent>, unknown> {
+export function useRuns() {
+  return useQuery({
+    queryKey: ["runs"],
+    queryFn: ({ signal }) => api.runs({ signal }),
+    refetchInterval: 30_000,
+    ...READ_OPTS,
+  });
+}
+
+export function useForecasts() {
+  return useQuery({
+    queryKey: ["forecasts"],
+    queryFn: ({ signal }) => api.forecasts({ signal }),
+    refetchInterval: 30_000,
+    ...READ_OPTS,
+  });
+}
+
+export function useAlerts(page: PageParams & { state?: string }): UseQueryResult<import("./types").Page<AlertEvent>, unknown> {
   return useQuery({
     queryKey: ["alerts", page],
     queryFn: ({ signal }) => api.listAlerts(page, { signal }),
-    placeholderData: (prev) => prev,
     ...READ_OPTS,
   });
 }

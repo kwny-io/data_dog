@@ -713,6 +713,14 @@ def _execute_investigation(tenant: str, candidate_id: str, *,
     # 这个 0 不是"很快"，是时钟看不见，排查"慢在哪"时反而误导。
     started = time.perf_counter()
     attempt_run_id = _make_run_id(candidate_id)
+    checkpoints: dict[str, float] = {}
+    last_mark = started
+
+    def mark_phase(name: str) -> None:
+        nonlocal last_mark
+        now = time.perf_counter()
+        checkpoints[name] = round((now - last_mark) * 1000, 1)
+        last_mark = now
 
     def _with_log(out: dict[str, Any], *, status: str, run_id: str | None = None,
                   report_id: str | None = None, error_code: str | None = None,
@@ -723,7 +731,7 @@ def _execute_investigation(tenant: str, candidate_id: str, *,
             run_id=run_id or attempt_run_id, candidate_id=candidate_id,
             kind="sync" if persist else "async", status=status, trace=trace,
             report_id=report_id, error_code=error_code, error_detail=error_detail,
-            usage=usage, model=str(settings.llm_model() or ""),
+            usage={**(usage or {}), "phases_ms": checkpoints}, model=str(settings.llm_model() or ""),
             duration_ms=(time.perf_counter() - started) * 1000.0,
             disposition=disposition)
         out["run_id"] = log["run_id"]
@@ -739,8 +747,8 @@ def _execute_investigation(tenant: str, candidate_id: str, *,
             return _with_log({"ok": False, "http_status": 404, "detail": "候选不存在",
                               "status": "failed", "error_code": "not_found"},
                              status="failed", error_code="not_found")
-        tel_rows = repo.list_telemetry(s, tenant_id=tenant,
-                                       device_sn=row["device_sn"])
+        tel_rows = repo.investigation_window(s, tenant_id=tenant, candidate=row)
+        mark_phase("evidence")
         # 跨调查记忆（先验）：该设备/部件的既往报告（排除本次候选自己）
         prior_items = _prior_report_items(
             s, tenant, device_sn=row["device_sn"],
@@ -786,7 +794,9 @@ def _execute_investigation(tenant: str, candidate_id: str, *,
         agent = AgentLoop(provider, tools, model=settings.llm_model() or None,
                           max_steps=settings.investigate_max_steps(),
                           trace_cb=trace.append)
+        mark_phase("prepare")
         report = agent.investigate(cand)
+        mark_phase("investigate")
         if budget_provider is not None:
             # 收尾对账：逐次扣费负责"最多超一次调用"，这里保证"总量一分不漏"。
             budget_provider.settle(report.model_provenance.get("usage", {}) or {})
@@ -863,6 +873,7 @@ def _execute_investigation(tenant: str, candidate_id: str, *,
             alerting_result["dispatch"] = {"dispatched": False,
                                            "reason": redact(f"{type(e).__name__}: {e}")}
 
+    mark_phase("report_and_alert")
     report_dict = report.to_dict()
     usage = report_dict.get("model_provenance", {}).get("usage", {})
     # 人话结论：与演示台/候选详情同源（presentation.derive_verdict）。

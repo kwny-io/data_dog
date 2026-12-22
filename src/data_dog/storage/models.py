@@ -22,7 +22,7 @@ from __future__ import annotations
 import time
 from typing import Any
 
-from sqlalchemy import BigInteger, Float, Index, Integer, String, Text
+from sqlalchemy import BigInteger, Float, Index, Integer, String, Text, text
 from sqlalchemy.dialects.postgresql import JSONB
 from sqlalchemy.orm import Mapped, mapped_column
 from sqlalchemy.types import JSON
@@ -49,6 +49,48 @@ def day_of(ts: float) -> int:
 # "文档说 JSONB、实际是 json" 正是本仓最忌讳的**声明 ≠ 事实**——所以这里用带方言变体的类型，
 # 既有库由迁移 f2a3b4c5d6e7 负责 ALTER。
 JsonType = JSON().with_variant(JSONB(), "postgresql")
+
+
+class FleetDevice(Base):
+    __tablename__ = "fleet_devices"
+    tenant_id: Mapped[str] = mapped_column(String(80), primary_key=True)
+    device_id: Mapped[str] = mapped_column(String(80), primary_key=True)
+    serial: Mapped[str] = mapped_column(String(80))
+    source: Mapped[str] = mapped_column(String(16))
+    channel: Mapped[str] = mapped_column(String(16))
+    config: Mapped[dict[str, Any]] = mapped_column(JsonType, default=dict)
+    enabled: Mapped[int] = mapped_column(Integer, default=0)
+    revision: Mapped[int] = mapped_column(Integer, default=1)
+    last_seen: Mapped[float] = mapped_column(Float, default=0)
+    owner: Mapped[str] = mapped_column(String(120), default="")
+    lease_until: Mapped[float] = mapped_column(Float, default=0)
+    __table_args__ = (Index("ix_fleet_claim", "tenant_id", "channel", "enabled", "lease_until"),)
+
+
+class FleetNode(Base):
+    __tablename__ = "fleet_nodes"
+    tenant_id: Mapped[str] = mapped_column(String(80), primary_key=True)
+    node_id: Mapped[str] = mapped_column(String(120), primary_key=True)
+    heartbeat: Mapped[float] = mapped_column(Float)
+    details: Mapped[dict[str, Any]] = mapped_column(JsonType, default=dict)
+
+
+class WorkOrderRow(Base):
+    __tablename__ = "fleet_orders"
+    tenant_id: Mapped[str] = mapped_column(String(80), primary_key=True)
+    order_id: Mapped[str] = mapped_column(String(64), primary_key=True)
+    device_id: Mapped[str] = mapped_column(String(80))
+    component: Mapped[str] = mapped_column(String(120))
+    event_id: Mapped[str] = mapped_column(String(100), default="")
+    state: Mapped[str] = mapped_column(String(20))
+    revision: Mapped[int] = mapped_column(Integer, default=1)
+    details: Mapped[dict[str, Any]] = mapped_column(JsonType, default=dict)
+    updated: Mapped[float] = mapped_column(Float, default=_now)
+    __table_args__ = (Index("ix_orders_device", "tenant_id", "device_id", "updated"),
+                      Index("ix_orders_event", "tenant_id", "event_id"),
+                      Index("ix_active_order", "tenant_id", "device_id", "component", "event_id",
+                            unique=True, sqlite_where=text("state != 'closed'"),
+                            postgresql_where=text("state != 'closed'")))
 
 
 class TelemetryEventRow(Base):
@@ -79,6 +121,7 @@ class TelemetryEventRow(Base):
     # (tenant_id, created_at) 才能既过滤又排序（保留清理的 DELETE ... WHERE tenant < cutoff 同理）。
     __table_args__ = (
         Index("ix_telemetry_tenant_created", "tenant_id", "created_at"),
+        Index("ix_telemetry_device_time", "tenant_id", "device_sn", "occurred_at"),
     )
 
 
