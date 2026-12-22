@@ -99,11 +99,10 @@ export function MotorMap({ values, threshold, selected, onSelect }: Props) {
         ["thigh", hip],
         ["knee", knee],
       ] as const) {
-        const key = "joint_motor." + leg + "_" + axis;
-        const name =
-          axis === "knee" && !values.has(key) && values.has(key.replace("knee", "calf"))
-            ? key.replace("knee", "calf")
-            : key;
+        const prefix = "joint_motor." + leg + "_";
+        const calf = values.has(prefix + "calf");
+        const name = prefix + (axis === "knee" && calf ? "calf"
+          : axis === "thigh" && calf && !values.has(prefix + "thigh") ? "knee" : axis);
         const p = project(point);
         const t = values.get(name);
         const color =

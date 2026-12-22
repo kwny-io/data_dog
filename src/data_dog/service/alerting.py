@@ -265,7 +265,7 @@ def notify_alert(tenant_id: str, event_id: str) -> dict[str, Any]:
         return {"dispatched": False, "reason": "disabled"}
     with session_scope(tenant_id=tenant_id) as s:
         alert = repo.get_alert(s, event_id, tenant_id=tenant_id)
-    if alert is None:
+    if alert is None or alert["state"] in ("closed", "rejected", "resolved", "recovering"):
         return {"dispatched": False, "reason": "no_alert"}
     result = EscalationEngine().dispatch(tenant_id=tenant_id, alert=alert)
     return result.to_dict() | {"dispatched": result.ok}

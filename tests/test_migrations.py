@@ -132,7 +132,7 @@ def test_composite_pk_allows_same_id_across_tenants(db_path, monkeypatch):
     # baseline 行已回填为 demo；再插一条 t2 的同名 candidate_id
     con.execute("INSERT INTO candidates VALUES "
                 "('t2','cand_x','SN2','leg.hip','temp','info','','','0',"
-                "'[]',0.0,'[]','[]','d@2',2.0)")
+                "'[]',0.0,'[]','[]','d@2',2.0,2.0)")
     con.commit()
     rows = con.execute(
         "SELECT tenant_id, candidate_id FROM candidates ORDER BY tenant_id"
@@ -191,7 +191,7 @@ def test_downgrade_fails_closed_on_tenant_collision(db_path, monkeypatch):
     for t in ("demo", "t2"):
         con.execute("INSERT INTO candidates VALUES "
                     f"('{t}','cand_x','SN','leg.hip','temp','info','','','0',"
-                    "'[]',0.0,'[]','[]','d',1.0)")
+                    "'[]',0.0,'[]','[]','d',1.0,1.0)")
     con.commit()
     con.close()
 

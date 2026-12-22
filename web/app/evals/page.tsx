@@ -1,6 +1,8 @@
 import { Panel, Badge, MetricTile, PendingSlot, DataTable, Th, Td, Toolbar } from "@/components/ui/primitives";
 import { TechValue } from "@/components/tech";
 import { FeedbackComparison } from "@/components/FeedbackComparison";
+import { IntervalEvaluation } from "@/components/IntervalEvaluation";
+import { Suspense } from "react";
 import { EVAL_CASES, EVAL_SOURCES } from "@/lib/eval-catalog";
 
 /**
@@ -14,7 +16,7 @@ import { EVAL_CASES, EVAL_SOURCES } from "@/lib/eval-catalog";
  *    they appear as designed pending slots — the shape the data will take, its
  *    exact source, and the command to reproduce it. No invented numbers.
  *
- * Server component: static content, no client JS.
+ * Device interval and feedback comparisons load separately on the client.
  */
 
 export default function EvalsPage() {
@@ -27,10 +29,13 @@ export default function EvalsPage() {
         <div>
           <h1 className="text-lg font-semibold text-ink">评估看板</h1>
           <p className="mt-1 text-sm text-ink-muted">
-            离线评估：Agent 行为、物理仿真与整链回放的可复现评测。
+            先用设备标注与人工反馈比较检测效果。下方列出离线评估用例。
           </p>
         </div>
       </header>
+      <Suspense fallback="正在读取标注…">
+        <IntervalEvaluation />
+      </Suspense>
       <FeedbackComparison />
 
       {/* KPI row — real counts where derivable, designed slots where not. */}

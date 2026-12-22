@@ -257,9 +257,30 @@ def test_jsonb_migration_covers_every_json_column():
     have = {(t.name, c.name) for t in Base.metadata.tables.values()
             for c in t.c if isinstance(c.type, SA_JSON)}
     listed = set(mig._JSON_COLUMNS)
+    # Fleet tables were created after the JSONB conversion. Inspect their actual
+    # create_table arguments offline, including the PostgreSQL type variant.
+    from unittest.mock import MagicMock
+
+    from sqlalchemy.dialects import postgresql
+
+    dialect = postgresql.dialect()
+    for filename in ("20261222_1100_fleet", "20261222_1300_monitor", "20261222_1500_fleet_lifecycle"):
+        creation = _load_migration(filename)
+        creation.op = MagicMock()
+        creation.op.get_context.return_value.as_sql = True
+        creation.op.get_bind.return_value.dialect = dialect
+        creation.upgrade()
+        assert creation.op.create_table.called
+        for call in creation.op.create_table.call_args_list:
+            table, *columns = call.args
+            for column in columns:
+                if isinstance(column.type, SA_JSON):
+                    assert isinstance(column.type.dialect_impl(dialect), postgresql.JSONB), (
+                        table, column.name)
+                    listed.add((table, column.name))
     assert have == listed, (
         f"迁移漏了：{sorted(have - listed)}；迁移多了：{sorted(listed - have)}"
-        + chr(10) + "修法：改 alembic/versions/20261013_0900_jsonb_and_indexes.py 的 _JSON_COLUMNS")
+        + chr(10) + "核对历史 JSONB 转换清单与后续建表迁移。")
     print("PASS test_jsonb_migration_covers_every_json_column")
 
 

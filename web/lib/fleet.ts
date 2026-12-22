@@ -6,6 +6,7 @@ export type Device = {
   channel: "file" | "mqtt" | "http" | "dds";
   source: "simulation" | "live";
   topic: string;
+  dds_condition?: string;
   firmware: string;
   enabled: boolean;
   temperature: number;
@@ -28,6 +29,26 @@ export type NodeInfo = {
   dropped: number;
   mqtt: boolean;
   dds: string;
+  backlog?: number;
+  backlog_bytes?: number;
+  oldest_pending?: number;
+  quarantined?: number;
+  replayed?: number;
+  duplicates?: number;
+  spool_limit_bytes?: number;
+  spool_used_bytes?: number;
+  quarantine_evicted?: number;
+  quarantine_bytes?: number;
+  spool_id?: string;
+  waiting_for_lease?: string[];
+  diagnostics?: {
+    interfaces: string[];
+    interface: string;
+    domain: number;
+    sdk: boolean;
+    mqtt_driver: boolean;
+    mqtt_prefix: string;
+  };
 };
 export type Order = {
   id: string;
@@ -40,7 +61,11 @@ export type Order = {
   title: string;
   due: number;
   urgent: boolean;
-  history: { at: number; action: string; note: string; owner?: string }[];
+  notice?: { state: string; at: number };
+  history: {
+    at: number; action: string; note: string; owner?: string;
+    warning_id?: string; peak_event?: string; start?: number; peak?: number; signal?: string;
+  }[];
 };
 export type Page<T> = { items: T[]; total: number };
 export type Health = {
@@ -54,7 +79,50 @@ export type Health = {
     { value: number; limit: number; eta_h: number | null; over: boolean }
   >;
 };
+export type FleetWarning = {
+  grouped?: boolean;
+  group_id?: string;
+  order_id?: string;
+  event_id?: string;
+  id: string;
+  device_id: string;
+  component: string;
+  signal: string;
+  level: "watch" | "urgent";
+  state: "active" | "recovered" | "historical";
+  start: number;
+  last: number;
+  recovered: number | null;
+  peak: number;
+  limit: number;
+  count: number;
+  combined: boolean;
+  reason: string;
+  replayed: boolean;
+  acknowledged: number;
+  peak_event: string;
+};
+export type Monitor = {
+  score: number | null;
+  level: "unknown" | "normal" | "watch" | "urgent";
+  quality: {
+    fresh: boolean;
+    age_s: number | null;
+    coverage: number;
+    components: number;
+    hz: number | null;
+    missing: string[];
+    issues: string[];
+    last_event: number | null;
+    last_receive: number | null;
+    replayed: boolean;
+  };
+  warnings: FleetWarning[];
+  active: number;
+  updated: number;
+};
 export type History = {
+  monitor?: Monitor | null;
   items: {
     event_id: string;
     occurred_at: string;

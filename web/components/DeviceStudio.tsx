@@ -9,6 +9,7 @@ import { componentName } from "@/lib/vocabulary";
 import { duration } from "@/lib/run-stats";
 
 const stamp = (t: number) => new Date(t).toLocaleString("zh-CN", { hour12: false });
+const frameStamp = (t: number) => stamp(t) + "." + String(new Date(t).getMilliseconds()).padStart(3, "0");
 const small = "text-xs text-ink-muted";
 const field = "ml-2 rounded border border-rule bg-panel px-2 py-1 text-ink";
 function Line({ rows, limit }: { rows: Sample[]; limit: number }) {
@@ -96,10 +97,21 @@ function LifeReview({ part, now }: { part: string; now: number }) {
   );
 }
 
+function nearest(times: number[], target?: number) {
+  if (target == null || !times.length) return null;
+  return times.reduce((best, t, i) =>
+    Math.abs(t - target) < Math.abs(times[best]! - target) ? i : best, 0);
+}
+
 export function DeviceStudio({
   archive,
+  suspended = false,
 }: {
+  suspended?: boolean;
   archive?: {
+    live?: boolean;
+    smooth?: boolean;
+    focus?: number;
     rows: Sample[];
     label: string;
     temperature: number;
@@ -112,40 +124,59 @@ export function DeviceStudio({
   const source = archive?.label ?? label,
     samples = archive?.rows ?? local;
   const [playing, play] = useState(false);
+  const [speed, setSpeed] = useState(0);
   const [part, setPart] = useState("");
-  const [frame, setFrame] = useState<number | null>(null);
   const [threshold, setThreshold] = useState(archive?.temperature ?? 95);
   const [mins, setMins] = useState(10);
   const ticks = useMemo(
     () => Array.from(new Set(samples.map((s) => s.time))),
     [samples],
   );
+  const [frame, setFrame] = useState<number | null>(() => nearest(ticks, archive?.focus));
   const index = frame == null ? ticks.length - 1 : Math.min(frame, ticks.length - 1);
   const current = ticks[index] ?? 0;
+  const step = (ticks[index + 1] ?? current) - current;
+  const live = archive?.live ?? false;
+  function seek(i: number | null) {
+    play(false);
+    setFrame(i);
+  }
   const groups = useMemo(
     () =>
       byPart(samples.filter((r) => r.time <= current))
+        .filter((g) => !live || current - g.rows.at(-1)!.time <= 5000)
         .map((g) => ({
           ...g,
           ...assess(g.rows, threshold, mins * minute),
         }))
         .sort((a, b) => a.score - b.score),
-    [samples, current, threshold, mins],
+    [samples, current, threshold, mins, live],
   );
   const selected = groups.find((g) => g.part === part) ?? groups[0];
   const points = useMemo(() => groups.map((g) => g.last), [groups]);
   useEffect(() => {
     if (!playing) return;
-    if (index >= ticks.length - 1) {
+    if (suspended || live || index >= ticks.length - 1) {
       play(false);
       return;
     }
-    const timer = window.setTimeout(() => setFrame(index + 1), 150);
+    // Batched logs may contain long pauses. Preserve their timing at the selected
+    // speed and split waits longer than the browser's signed timer maximum.
+    let timer: number;
+    const deadline = performance.now() + (speed ? step / speed : 150);
+    function advance() {
+      const left = deadline - performance.now();
+      if (left <= 0) setFrame(index + 1);
+      else timer = window.setTimeout(advance, Math.min(left, 2147483647));
+    }
+    advance();
     return () => window.clearTimeout(timer);
-  }, [index, playing, ticks.length]);
+  }, [index, playing, live, speed, step, suspended, ticks.length]);
   const risk = groups.filter((g) => g.last.value >= threshold || g.eta !== null);
   return (
-    <Panel title="设备工作台" subtitle="数据源 → 样本预览 → 采集或回放 → 部件分析">
+    <Panel title="设备工作台" subtitle={live
+      ? "跟随最新采样 · 轨迹显示最近 1,200 条记录，阈值试算只作用于此视图"
+      : "数据源 → 样本预览 → 采集或回放 → 部件分析"}>
       <div className="space-y-4 p-4 text-sm">
         {!archive && (
           <SourceWizard
@@ -153,7 +184,7 @@ export function DeviceStudio({
               setSamples(rows);
               setSource(label);
               if (!rows.length) {
-                setFrame(null);
+                seek(null);
                 setPart("");
               }
             }}
@@ -170,7 +201,7 @@ export function DeviceStudio({
                   className={field}
                   onChange={(e) => setThreshold(+e.target.value)}
                 >
-                  {Array.from(new Set([70, 75, 80, 85, 90, 95, 100, 105, threshold]))
+                  {Array.from(new Set([70, 75, 80, 85, 90, 95, 100, 105, archive?.temperature ?? 95]))
                     .sort((a, b) => a - b)
                     .map((v) => (
                       <option value={v} key={v}>
@@ -194,36 +225,46 @@ export function DeviceStudio({
                 </select>
               </label>
             </div>
-            <div className="flex flex-wrap items-center gap-3">
-              <span className="tabular-nums">{stamp(current)}</span>
-              <input
-                className="min-w-28 flex-1 accent-teal-500"
-                type="range"
-                aria-label="回放时间"
-                min={0}
-                max={ticks.length - 1}
-                value={index}
-                onChange={(e) => setFrame(+e.target.value)}
-              />
-              <Button
-                size="sm"
-                onClick={() => {
-                  if (!playing && index === ticks.length - 1) setFrame(0);
-                  play(!playing);
-                }}
-              >
-                {playing ? "暂停" : "播放"}
-              </Button>
-              <Button
-                size="sm"
-                onClick={() => {
-                  play(false);
-                  setFrame(null);
-                }}
-              >
-                最新采样
-              </Button>
-            </div>
+            {live ? (
+              <p className="tabular-nums">最新采样 · {frameStamp(current)} · 模型隐藏比最新帧落后 5 秒以上的关节读数</p>
+            ) : (
+              <div className="space-y-2">
+                <div className="flex flex-wrap items-center gap-3">
+                  <span className="tabular-nums">{frameStamp(current)}</span>
+                  <input
+                    className="min-w-28 flex-1 accent-teal-500"
+                    type="range"
+                    aria-label="回放时间"
+                    min={0}
+                    max={ticks.length - 1}
+                    value={index}
+                    onChange={(e) => seek(+e.target.value)}
+                  />
+                  <span className="tabular-nums">{index + 1} / {ticks.length} 帧</span>
+                </div>
+                <div className="flex flex-wrap items-center gap-2">
+                  <Button size="sm" disabled={index <= 0} onClick={() => seek(index - 1)}>上一帧</Button>
+                  <Button
+                    size="sm"
+                    disabled={ticks.length < 2}
+                    onClick={() => {
+                      if (!playing && index === ticks.length - 1) setFrame(0);
+                      play(!playing);
+                    }}
+                  >
+                    {playing ? "暂停" : "播放"}
+                  </Button>
+                  <Button size="sm" disabled={index >= ticks.length - 1} onClick={() => seek(index + 1)}>下一帧</Button>
+                  <Button size="sm" onClick={() => seek(null)}>最新采样</Button>
+                  <select className={field} aria-label="回放速度" value={speed} onChange={(e) => setSpeed(+e.target.value)}>
+                    <option value={0}>快速浏览 · 每帧 150 ms</option>
+                    <option value={1}>原始时间 · 1×</option>
+                    {[0.5, 2, 4, 10, 60, 300].map((s) => <option key={s} value={s}>原始时间 · {s}×</option>)}
+                  </select>
+                  {speed > 0 && step > 0 && <span className={small}>下一帧间隔 {(step / speed / 1000).toFixed(3)} 秒</span>}
+                </div>
+              </div>
+            )}
             <p className={small}>
               {groups.length} 个部件 · {risk.length} 个需关注 · {samples.length} 条样本
               · 颜色随各部件末次采样变化
@@ -232,6 +273,7 @@ export function DeviceStudio({
               <Go2Twin
                 selected={selected.part}
                 points={points}
+                smooth={!!archive?.smooth}
                 limit={threshold}
                 current={archive?.current}
                 torque={archive?.torque}
@@ -281,7 +323,7 @@ export function DeviceStudio({
                         : "尚无可靠越线时间 · 持续观察"}
                 </p>
                 <p className={"mt-2 " + small}>
-                  仅作回放参考。每低于阈值 1 °C 得 5 分，最高 100 分。预计越线扣 15
+                  仅作局部试算。每低于阈值 1 °C 得 5 分，最高 100 分。预计越线扣 15
                   分。此分数只反映温度。
                 </p>
               </div>
@@ -289,7 +331,7 @@ export function DeviceStudio({
             <div className="grid gap-4 lg:grid-cols-2">
               <div className="border-rule space-y-2 rounded-lg border p-4">
                 <h3 className="font-semibold">
-                  预警回放评估 · {componentName(selected.part)}
+                  {live ? "当前窗口试算" : "预警回放评估"} · {componentName(selected.part)}
                 </h3>
                 <div className="grid grid-cols-4 gap-2 py-2">
                   {[
@@ -333,11 +375,11 @@ export function DeviceStudio({
                 )}
               </div>
             </div>
-            <LifeReview
+            {!live && <LifeReview
               key={selected.part + selected.last.id}
               part={selected.part}
               now={selected.last.time}
-            />
+            />}
           </>
         )}
       </div>

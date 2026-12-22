@@ -3,10 +3,8 @@
 为什么单开一份
 --------------
 `tests/test_escalation.py` 覆盖"到期就升级、ack 就不升、到顶就 failed"的单副本语义。
-这份盯的是**多副本**：两个副本各自扫同一张 `alert_delivery` 表时，会**同时**看到同一条
-到期行并各自走 `_escalate_row` → 各自 `registry.send()`。台账按
-`delivery_id = hash(event_id, level)` 去重，但**通知已经发出去了**——
-所以"升级多少次"必须直接数**发送次数**，不能只看台账行数。
+两个副本可能同时看到同一条到期行。租约减少并发扫描，条件更新和下一级台账
+共同阻止过期快照重复投递。直接检查发送次数和台账状态。
 
 租约本体（acquire/renew/过期抢占/释放）的正反用例在 `tests/test_lease.py`；
 这里只验它在 sweeper 上的接线与语义。
@@ -267,18 +265,22 @@ def test_default_lease_is_built_from_shared_store(db, monkeypatch):
         factory.reset_state_store()
 
 
-def test_duplicate_escalation_without_lease_is_real(db):
-    """把"为什么要租约"钉在代码事实上：台账去重**挡不住重复通知**。
-
-    这是对竞态的**模拟**（不是真并发）：多副本下 B 可能在 A 写回
-    `status=escalated` **之前**就读到了同一批到期行。这里显式把 L1 改回 pending
-    来复现"B 拿的是过期快照"，然后让 B 也扫一遍——于是**同一个
-    `delivery_id`（=hash(alert_x, 2)）被投递两次**，而台账里 L2 仍然只有一行。
-    换句话说：`delivery_id` 保证的是"台账不重复"，不是"值班人不被重复打扰"。
-    """
+def test_ack_after_scan_blocks_stale_worker(db):
     reg = _CountingRegistry()
     eng = _setup_two_levels(reg)
-    assert make_delivery_id("alert_x", 2) == make_delivery_id("alert_x", 2)
+    assert eng.ack(tenant_id="tenant-a", event_id="alert_x") == 1
+    outcome = eng._escalate_row(tenant_id="tenant-a", event_id="alert_x", level=1,
+                                delivery_id=make_delivery_id("alert_x", 1),
+                                max_level=3, now=time.time())
+    assert outcome == "skipped"
+    assert reg.sent == [("webhook", "alice")]
+    assert _levels("tenant-a") == [(1, "acked")]
+
+
+def test_existing_next_level_blocks_duplicate_escalation_without_lease(db):
+    """即使一级状态被回拨，第二个进程也不能再次通知已登记的二线值班人。"""
+    reg = _CountingRegistry()
+    eng = _setup_two_levels(reg)
 
     eng.sweep_once()                                   # 副本 A 扫（L1 → L2，通知 bob）
     assert len(reg.sent) == 2
@@ -293,9 +295,8 @@ def test_duplicate_escalation_without_lease_is_real(db):
         row.status = "pending"
         row.ack_deadline = time.time() - 5
 
-    EscalationEngine(registry=reg).sweep_once()        # 副本 B 也扫（无租约保护）
-    assert len(reg.sent) == 3, "无租约时同一级通知会真的发第二次——这正是要有租约的原因"
-    assert reg.sent[1] == reg.sent[2] == ("webhook", "bob"), \
-        f"重复的是**同一条**通知（同一个值班人）：{reg.sent}"
+    result = EscalationEngine(registry=reg).sweep_once()
+    assert result["skipped"] == 1 and result["escalated"] == 0
+    assert reg.sent == [("webhook", "alice"), ("webhook", "bob")]
     assert sorted(_levels("tenant-a")) == [(1, "escalated"), (2, "pending")], \
         "台账按 delivery_id 去重：L2 只有一行（且没被 L3 升级，因为没有三级值班）"

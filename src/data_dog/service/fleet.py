@@ -16,6 +16,8 @@ from sqlalchemy.orm import Session
 from ..data_plane.candidate import _parse_time
 from ..storage import repository as repo
 from ..storage.models import FleetDevice, FleetNode, TelemetryEventRow
+from .fleet_axes import tag_axes
+from .fleet_monitor import archive_revision, record
 
 LEASE_SECONDS = 30
 
@@ -29,6 +31,7 @@ class Profile(BaseModel):
     enabled: bool = False
     firmware: str = Field(default="3.2.1", pattern=r"^3\.[1-9][0-9]*(\.\d+)?$")
     topic: str = Field(default="", max_length=140, pattern=r"^[a-zA-Z0-9_./-]*$")
+    dds_condition: str = Field(default="", max_length=40, pattern=r"^[^\x00-\x1f]*$")
     temperature: float = Field(default=95, gt=0, le=250)
     current: float | None = Field(default=None, gt=0, le=10000)
     torque: float | None = Field(default=None, gt=0, le=10000)
@@ -76,6 +79,7 @@ def register(s: Session, tenant: str, spec: Profile) -> FleetDevice:
             "enabled": int(spec.enabled), "owner": "", "lease_until": 0})
         if not count:
             raise HTTPException(409, "设备已存在或配置已更新，请刷新后编辑")
+        archive_revision(s, row)
     s.flush()
     return row
 
@@ -121,7 +125,15 @@ def _validate(row: FleetDevice, raw: dict[str, Any]) -> dict[str, float]:
         raise HTTPException(422, "载荷不是 JSON") from exc
     if not isinstance(payload, dict) or "temperature" not in payload:
         raise HTTPException(422, "缺少温度观测")
-    out = {}
+    condition = payload.get("operating_condition", "")
+    if not isinstance(condition, str) or len(condition) > 40 or "\x00" in condition:
+        raise HTTPException(422, "工况须为最多 40 个字符的文本")
+    out: dict[str, float] = {}
+    if "axis_convention" in payload:
+        convention = payload["axis_convention"]
+        if convention not in ("legacy", "standard"):
+            raise HTTPException(422, "关节命名须为 legacy 或 standard")
+        out["_fleet_axes"] = 1 if convention == "legacy" else 2
     for name in ("temperature", "current", "torque", "q", "roll", "pitch", "yaw"):
         if name not in payload:
             continue
@@ -133,10 +145,18 @@ def _validate(row: FleetDevice, raw: dict[str, Any]) -> dict[str, float]:
 
 
 def ingest(s: Session, tenant: str, key: str, events: list[dict[str, Any]], *,
-           auth: dict[str, Any], node: str = "", revision: int = 0) -> dict[str, Any]:
+           auth: dict[str, Any], node: str = "", revision: int = 0,
+           replayed: bool = False) -> dict[str, Any]:
     """Both HTTP and leader-owned streams pass through the existing gateway and resolver."""
     from .runtime import _state
-    row = get_device(s, tenant, key)
+    # Serialize deduplication, detector state and peak rollups on each device.
+    if s.get_bind().dialect.name == "sqlite":
+        s.query(FleetDevice).filter_by(tenant_id=tenant, device_id=key).update(
+            {"last_seen": FleetDevice.last_seen}, synchronize_session=False)
+    row = s.get(FleetDevice, (tenant, key), with_for_update=True, populate_existing=True)
+    if row is None:
+        raise HTTPException(404, "设备未登记")
+    replayed = replayed or row.channel == "file"
     if not row.enabled:
         raise HTTPException(409, "设备已暂停")
     if row.channel in ("mqtt", "dds") and not node:
@@ -167,15 +187,21 @@ def ingest(s: Session, tenant: str, key: str, events: list[dict[str, Any]], *,
                 .order_by(t.occurred_at.desc(), t.event_id.desc()).limit(360).all())
     for component, stamp, metrics in reversed(previous):
         dt = _parse_time(stamp)
-        if dt:
+        if dt and metrics.get("_fleet_revision", row.revision) == row.revision and (
+            replayed or not metrics.get("_fleet_replayed")
+        ):
             plane.window.push(f"{key}|{component}", metrics, occurred_at_s=dt.timestamp(),
                               sequence=metrics.get("_fleet_sequence"))
     result = plane.process_batch(fresh, auth)
     if len(result.normalized) != len(fresh):
+        if result.stats.rejected_by_reason.get("rate_limited"):
+            raise HTTPException(429, "采样过快，请降低发送频率并稍后重传")
         raise HTTPException(422, "网关、速率限制或协议绑定拒绝了采样，请核对配置后重试")
     for event, raw in zip(result.normalized, fresh, strict=True):
         event.metrics.update(values[event.event_id])
         event.metrics["_fleet_sequence"] = raw["sequence"]
+        event.metrics["_fleet_revision"] = row.revision
+        event.metrics["_fleet_replayed"] = int(replayed)
         event.occurred_at = _utc(event.occurred_at)
         event.event_id = ids[event.event_id]
     # Compare-and-swap at write time: an expired or reconfigured worker cannot commit.
@@ -186,10 +212,15 @@ def ingest(s: Session, tenant: str, key: str, events: list[dict[str, Any]], *,
         fence = fence.filter(FleetDevice.owner == node, FleetDevice.lease_until > now)
     if not fence.update({"last_seen": now}, synchronize_session=False):
         raise HTTPException(409, "设备配置或采集租约已变更")
+    try:
+        tag_axes(result.normalized)
+    except ValueError as exc:
+        raise HTTPException(422, "同一采样帧中的关节命名冲突，请核对设备协议") from exc
     repo.save_telemetry(s, result.normalized, tenant_id=tenant)
     repo.save_candidates(s, result.candidates, tenant_id=tenant)
+    counters = record(s, row, result.normalized, now, replayed)
     return {"ok": True, "accepted": len(fresh), "duplicates": len(existing),
-            "candidates": len(result.candidates)}
+            "candidates": len(result.candidates), **counters}
 
 
 def history(s: Session, tenant: str, key: str, limit: int, before: str = "",

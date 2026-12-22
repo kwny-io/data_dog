@@ -10,6 +10,8 @@ from data_dog.stream.base import QueueSource
 
 
 def test_downsampled_frames_have_consecutive_joint_sequences(monkeypatch):
+    import json
+
     source = LowStateSource.__new__(LowStateSource)
     QueueSource.__init__(source)
     source.last, source.sequence, source.firmware = float("-inf"), 0, "3.2.1"
@@ -22,6 +24,7 @@ def test_downsampled_frames_have_consecutive_joint_sequences(monkeypatch):
         source.receive(frame)
     messages = source.poll(0)
     assert len(messages) == 24
+    assert "operating_condition" not in json.loads(messages[0].payload["payload_inline"])
     assert [m.payload["sequence"] for m in messages] == [1] * 12 + [2] * 12
     assert "-106-" in messages[-1].payload["event_id"]
     frame.motor_state = []

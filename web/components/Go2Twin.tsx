@@ -10,8 +10,39 @@ const channels = {
   current: ["电流", "A"],
   torque: ["扭矩", "N·m"],
 } as const;
+
+// Only interpolate the rendered pose between two valid, nearby observations.
+// Readouts, thresholds and the event timeline always use actual measurements.
+function blendPose(previous: Sample[], target: Sample[]) {
+  const old = new Map(previous.map((s) => [s.part, s]));
+  const from = target.map((next) => {
+    const last = old.get(next.part);
+    const dt = last ? next.time - last.time : 0;
+    return last && dt > 0 && dt <= 2000 ? last : undefined;
+  });
+  if (!from.some(Boolean)) return;
+  return (t: number) => target.map((next, i) => {
+    const last = from[i];
+    if (!last) return next;
+    const point = { ...next };
+    for (const key of ["q", "roll", "pitch", "yaw"] as const) {
+      const start = last[key], end = next[key];
+      if (start == null || end == null) continue;
+      // IMU angles wrap at +/- pi, while the motor travel is constrained.
+      const delta = end - start;
+      point[key] = start + t * (key === "q" ? delta : Math.atan2(Math.sin(delta), Math.cos(delta)));
+    }
+    return point;
+  });
+}
+
+function degrees(value?: number) {
+  return value == null ? "—" : ((value * 180) / Math.PI).toFixed(1) + "°";
+}
+
 export function Go2Twin({
   points,
+  smooth = false,
   selected,
   onSelect,
   limit,
@@ -19,6 +50,7 @@ export function Go2Twin({
   torque,
 }: {
   points: Sample[];
+  smooth?: boolean;
   selected: string;
   onSelect: (part: string) => void;
   limit: number;
@@ -26,6 +58,7 @@ export function Go2Twin({
   torque?: number | null;
 }) {
   const canvas = useRef<HTMLCanvasElement>(null);
+  const displayed = useRef<Sample[]>([]);
   const drag = useRef<number | null>(null);
   const [channel, pick] = useState<Channel>("temperature");
   const [yaw, setYaw] = useState(32);
@@ -53,10 +86,12 @@ export function Go2Twin({
   const threshold =
     channel === "temperature" ? limit : channel === "current" ? current : torque;
   useEffect(() => {
-    if (model)
+    if (!model) return;
+    const draw = (pose: Sample[]) => {
+      displayed.current = pose;
       setPins(
         model.draw({
-          points,
+          points: pose,
           selected,
           channel,
           yaw: (-yaw * Math.PI) / 180,
@@ -64,10 +99,29 @@ export function Go2Twin({
           limit: threshold ?? undefined,
         }),
       );
-  }, [points, selected, channel, yaw, model, threshold]);
+    };
+    const interpolate = smooth && !window.matchMedia("(prefers-reduced-motion: reduce)").matches
+      ? blendPose(displayed.current, points)
+      : undefined;
+    if (!interpolate) {
+      draw(points);
+      return;
+    }
+    const start = performance.now();
+    let handle: number;
+    const next = (now: number) => {
+      const t = Math.min(1, Math.max(0, (now - start) / 240));
+      draw(t === 1 ? points : interpolate(t));
+      if (t < 1) handle = requestAnimationFrame(next);
+    };
+    handle = requestAnimationFrame(next);
+    return () => cancelAnimationFrame(handle);
+  }, [points, selected, channel, yaw, model, threshold, smooth]);
   const actual = points.find((p) => p.part === selected);
   const value = channel === "temperature" ? actual?.value : actual?.[channel];
   const joints = points.filter((p) => p.q != null).length;
+  const imu = points.filter((p) => p.roll != null || p.pitch != null || p.yaw != null)
+    .sort((a, b) => b.time - a.time)[0];
   return (
     <div className="min-w-0 space-y-2">
       <div className="flex flex-wrap items-center justify-between gap-2">
@@ -96,7 +150,7 @@ export function Go2Twin({
             threshold={limit}
             onSelect={onSelect}
           />
-          <p className="text-ink-muted text-xs">{error}</p>
+          <p className="text-ink-muted text-xs">{error}简化图仅显示温度。</p>
         </>
       ) : (
         <div
@@ -177,9 +231,13 @@ export function Go2Twin({
       )}
       <p className="text-ink-muted text-xs">
         角度按弧度映射。缺失关节使用参考站姿。
-        {actual?.q != null
-          ? "所选关节 " + ((actual.q * 180) / Math.PI).toFixed(1) + "°"
-          : ""}
+        {actual?.q != null ? "所选关节 " + degrees(actual.q) : ""}
+        {smooth && " · 姿态平滑显示，数值来自原始采样"}
+      </p>
+      <p className="text-ink-muted text-xs tabular-nums">
+        IMU · {imu
+          ? "横滚 " + degrees(imu.roll) + " · 俯仰 " + degrees(imu.pitch) + " · 偏航 " + degrees(imu.yaw)
+          : "未采集"}
       </p>
     </div>
   );

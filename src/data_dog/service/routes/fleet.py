@@ -8,17 +8,19 @@ from typing import Any, Literal
 
 from fastapi import APIRouter, Depends, HTTPException, Query
 from pydantic import BaseModel, ConfigDict, Field
-from sqlalchemy import func
+from sqlalchemy import and_, func
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
 from ...alerting.outbox import make_device_ref
+from ...data_plane.candidate import _parse_time
 from ...maintenance import condition, lifetime
 from ...storage import repository as repo
 from ...storage.db import session_scope
-from ...storage.models import FleetDevice, FleetNode, TelemetryEventRow, WorkOrderRow
+from ...storage.models import FleetDevice, FleetNode, FleetWarning, TelemetryEventRow, WorkOrderRow
 from ..deps import require_tenant, require_tenant_and_device
 from ..fleet import Profile, describe, device_key, get_device, history, ingest, register
+from ..fleet_monitor import CLOCK_TOLERANCE, FRESH_SECONDS, device_monitor, unread_warning
 from .feedback import lock_alert
 
 router = APIRouter(prefix="/v1/fleet", tags=["fleet"])
@@ -58,8 +60,16 @@ def overview(tenant: str = Depends(require_tenant)):
             WorkOrderRow.state != "closed")
         active = s.query(FleetNode).filter_by(tenant_id=tenant).filter(
             FleetNode.heartbeat > time.time() - 30)
+        unread = s.query(FleetWarning).filter_by(tenant_id=tenant).filter(unread_warning())
+        urgent = unread.filter_by(level="urgent", state="active")
+        live_urgent = urgent.join(FleetDevice, and_(
+            FleetDevice.tenant_id == FleetWarning.tenant_id,
+            FleetDevice.device_id == FleetWarning.device_id,
+        )).filter(FleetDevice.source == "live", FleetDevice.channel != "file")
         return {"ok": True, "simulation": devices.filter_by(source="simulation").count(),
                 "live": devices.filter_by(source="live").count(),
+                "unread": unread.count(),
+                "unread_urgent": urgent.count(), "live_urgent": live_urgent.count(),
                 "recent": devices.filter(FleetDevice.last_seen > time.time() - 60).count(),
                 "pending": pending.count(), "review": pending.filter_by(state="review").count(),
                 "urgent": sum(bool(o.details.get("urgent")) for o in pending),
@@ -67,10 +77,12 @@ def overview(tenant: str = Depends(require_tenant)):
 
 
 @router.get("/devices")
-def inventory(tenant: str = Depends(require_tenant), source: str = "",
+def inventory(tenant: str = Depends(require_tenant), source: str = "", device_id: str = "",
               limit: int = Query(100, ge=1, le=500), offset: int = Query(0, ge=0)):
     with session_scope(tenant_id=tenant) as s:
         q = s.query(FleetDevice).filter_by(tenant_id=tenant)
+        if device_id:
+            q = q.filter_by(device_id=device_id)
         if source:
             q = q.filter_by(source=source)
         rows = q.order_by(FleetDevice.device_id).offset(offset).limit(limit)
@@ -122,7 +134,15 @@ def nodes(tenant: str = Depends(require_tenant)):
 def _summary(s: Session, tenant: str, device: FleetDevice) -> list[dict[str, Any]]:
     limits = {name: device.config[name] for name in ("temperature", "current", "torque")
               if device.config.get(name)}
-    return condition(history(s, tenant, device.device_id, 1800), limits)
+    rows = history(s, tenant, device.device_id, 1800)
+    if device.channel != "file":
+        # Never turn backfill, a previous configuration or stale telemetry into a live job.
+        now = time.time()
+        rows = [r for r in rows if r["metrics"].get("_fleet_revision") == device.revision
+                and not r["metrics"].get("_fleet_replayed")
+                and (dt := _parse_time(r["occurred_at"])) is not None
+                and -CLOCK_TOLERANCE <= now - dt.timestamp() <= FRESH_SECONDS]
+    return condition(rows, limits)
 
 
 @router.get("/devices/{key}/history")
@@ -140,11 +160,15 @@ def replay(key: str, tenant: str = Depends(require_tenant), before: str = "",
             r = rows[0]
             cursor = json.dumps([r["occurred_at"], r["event_id"], r["created_day"]])
         return {"ok": True, "device": describe(device) if device else None, "items": rows,
-                "before": cursor, "health": _summary(s, tenant, device) if device else []}
+                "before": cursor, "health": _summary(s, tenant, device) if device else [],
+                "monitor": device_monitor(s, device) if device else None}
 
 
 def _public(o: WorkOrderRow) -> dict[str, Any]:
-    return {**o.details, "id": o.order_id, "device_id": o.device_id, "event_id": o.event_id,
+    details = dict(o.details)
+    if "notice" in details:
+        details["notice"] = {k: details["notice"][k] for k in ("at", "state")}
+    return {**details, "id": o.order_id, "device_id": o.device_id, "event_id": o.event_id,
             "component": o.component, "revision": o.revision, "state": o.state,
             "updated": o.updated}
 
@@ -187,9 +211,12 @@ def plan(key: str, tenant: str = Depends(require_tenant)):
 
 @router.get("/orders")
 def orders(tenant: str = Depends(require_tenant), device_id: str = "", event_id: str = "",
+           order_id: str = "",
            offset: int = Query(0, ge=0), limit: int = Query(100, ge=1, le=500)):
     with session_scope(tenant_id=tenant) as s:
         q = s.query(WorkOrderRow).filter_by(tenant_id=tenant)
+        if order_id:
+            q = q.filter_by(order_id=order_id)
         if device_id:
             q = q.filter_by(device_id=device_id)
         if event_id:
@@ -237,13 +264,14 @@ def transition(oid: str, change: Change, tenant: str = Depends(require_tenant)):
         now = time.time()
         info["history"] = [*info["history"], {"at": now, "action": change.action,
                                                "note": change.note, "owner": info["owner"]}]
+        # Match the lock order used by warning review and dispatch.
+        alert = lock_alert(s, tenant, o.event_id) if o.event_id and state == "closed" else None
         updated = s.query(WorkOrderRow).filter_by(
             tenant_id=tenant, order_id=oid, revision=change.revision).update(
             {"details": info, "updated": now, "state": state, "revision": change.revision + 1})
         if not updated:
             raise HTTPException(409, "工单已被其他人修改")
         if o.event_id and state == "closed":
-            alert = lock_alert(s, tenant, o.event_id)
             if not alert or alert.component_ref != o.component or alert.state not in (
                 "confirmed", "escalated", "recovering", "resolved", "closed"
             ):
@@ -258,6 +286,7 @@ def transition(oid: str, change: Change, tenant: str = Depends(require_tenant)):
                                      to_state="closed", reason=reason)
                 repo.save_feedback(s, tenant_id=tenant, event_id=o.event_id, kind="repaired",
                                    note=change.note)
+            repo.ack_deliveries(s, tenant_id=tenant, event_id=o.event_id, at=now)
         s.refresh(o)
         return {"ok": True, "order": _public(o)}
 

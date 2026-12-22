@@ -144,9 +144,9 @@ export async function renderer(canvas: HTMLCanvasElement) {
     const pin: Pin[] = [];
     const frames: Record<string, Matrix> = {};
     const sensors = new Map(p.points.map((s) => [s.part, s]));
-    const imu = p.points.find(
+    const imu = p.points.filter(
       (s) => s.roll != null || s.pitch != null || s.yaw != null,
-    );
+    ).sort((a, b) => b.time - a.time)[0];
     const view = mul(rot(1, p.elevation), rot(3, p.yaw));
     const body = mul(
       view,
@@ -155,10 +155,10 @@ export async function renderer(canvas: HTMLCanvasElement) {
     for (const bone of rig.bones) {
       const [side = "", axis = ""] = bone.name.split("_");
       const prefix = "joint_motor." + leg[side] + "_";
-      const key =
-        axis === "calf" && sensors.has(prefix + "knee")
-          ? prefix + "knee"
-          : prefix + axis;
+      const hasCalf = sensors.has(prefix + "calf");
+      const alias = (axis === "calf" && !hasCalf) ||
+        (axis === "thigh" && hasCalf && !sensors.has(prefix + "thigh"));
+      const key = prefix + (alias ? "knee" : axis);
       const sensor = sensors.get(key);
       const value = p.channel === "temperature" ? sensor?.value : sensor?.[p.channel];
       const neutral = axis === "hip" ? 0 : axis === "thigh" ? 0.9 : -1.8;

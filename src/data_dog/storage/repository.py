@@ -243,6 +243,7 @@ def _candidate_values(d: dict[str, Any]) -> dict[str, Any]:
                      for e in d.get("evidence", [])],
         "evidence_refs": list(d.get("evidence_refs", [])),
         "detector_provenance": d.get("detector_provenance", ""),
+        "updated_at": M._now(),
     }
 
 
@@ -1257,6 +1258,26 @@ def upsert_delivery(session: Session, *, tenant_id: str, delivery_id: str,
     return _row_dict(row)
 
 
+def record_delivery_result(session: Session, *, tenant_id: str, delivery_id: str,
+                           error: str) -> None:
+    """Record the channel outcome without reopening an acknowledged or escalated row."""
+    d = M.AlertDeliveryRow
+    session.query(d).filter_by(tenant_id=tenant_id, delivery_id=delivery_id).update(
+        {"attempts": d.attempts + 1, "last_error": error}, synchronize_session=False)
+
+
+def claim_due_delivery(session: Session, *, tenant_id: str, delivery_id: str,
+                       now: float, status: str, error: str = "") -> bool:
+    """An ack or another worker may have won since the system-wide scan."""
+    d = M.AlertDeliveryRow
+    values = {"status": status}
+    if error:
+        values["last_error"] = error
+    return bool(session.query(d).filter_by(tenant_id=tenant_id, delivery_id=delivery_id,
+                                           status="pending").filter(d.ack_deadline <= now)
+                .update(values, synchronize_session=False))
+
+
 def get_delivery(session: Session, *, tenant_id: str,
                  delivery_id: str) -> dict[str, Any] | None:
     r = session.get(M.AlertDeliveryRow, (tenant_id, delivery_id))
@@ -1288,13 +1309,7 @@ def ack_deliveries(session: Session, *, tenant_id: str, event_id: str,
          .filter(M.AlertDeliveryRow.tenant_id == tenant_id,
                  M.AlertDeliveryRow.event_id == event_id,
                  M.AlertDeliveryRow.status == "pending"))
-    n = 0
-    for row in q.all():
-        row.status = "acked"
-        row.acked_at = at
-        n += 1
-    session.flush()
-    return n
+    return q.update({"status": "acked", "acked_at": at}, synchronize_session="fetch")
 
 
 def set_delivery_status(session: Session, *, tenant_id: str, delivery_id: str,

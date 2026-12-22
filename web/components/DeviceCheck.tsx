@@ -75,6 +75,10 @@ export function parseLog(text: string, limit = 20) {
       }
     })();
     if (!Number.isFinite(m?.temperature)) fail("未找到有效的 temperature 温度值。");
+    if ("operating_condition" in m && (typeof m.operating_condition !== "string" ||
+      Array.from(m.operating_condition).length > 40 || m.operating_condition.includes("\u0000"))) {
+      fail("operating_condition 需为最多 40 个字符的工况名称。");
+    }
     samples.push({
       id: r.event_id,
       part: r.component_hint,

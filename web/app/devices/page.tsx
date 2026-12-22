@@ -3,6 +3,7 @@ import Link from "next/link";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useState } from "react";
 import { Button } from "@/components/ui/primitives";
+import { ConnectionStatus, ConnectionWizard } from "@/components/ConnectionWizard";
 import {
   get,
   post,
@@ -16,6 +17,7 @@ import {
   type Device,
   type NodeInfo,
 } from "@/lib/fleet";
+
 function Setup({
   device,
   serial,
@@ -23,11 +25,10 @@ function Setup({
 }: {
   device?: Device;
   serial: string;
-  onSaved: () => void;
+  onSaved: (id: string) => void;
 }) {
   const [channel, setChannel] = useState(device?.channel ?? "file");
   const [source, setSource] = useState(device?.source ?? "simulation");
-  const cache = useQueryClient();
   const save = useMutation({
     mutationFn: (data: FormData) => {
       const val = (k: string) => String(data.get(k) ?? "").trim();
@@ -43,7 +44,7 @@ function Setup({
         throw Error("请输入 1 至 100 个不同的编号，只用英文、数字、点、下划线或短横线");
       if (source === "live" && !data.has("confirm"))
         throw Error("请确认数据来源为真机");
-      return post<Page<Device>>("/devices", {
+      return post<{ items: Device[] }>("/devices", {
         devices: ids.map((sn) => ({
           serial: sn,
           source,
@@ -51,6 +52,7 @@ function Setup({
           revision: device?.revision ?? 0,
           name: val("name").replaceAll("{sn}", sn),
           firmware: val("firmware"),
+          dds_condition: val("dds_condition"),
           topic: val("topic").replaceAll("{sn}", sn),
           enabled: data.has("enabled"),
           temperature: +val("temperature"),
@@ -59,9 +61,8 @@ function Setup({
         })),
       });
     },
-    onSuccess: () => {
-      void cache.invalidateQueries({ queryKey: ["fleet"] });
-      onSaved();
+    onSuccess: (data) => {
+      onSaved(data.items.length === 1 ? data.items[0]!.id : "");
     },
   });
   return (
@@ -73,7 +74,7 @@ function Setup({
       }}
     >
       <h2 className="text-base font-semibold">
-        {device ? "修改配置 · " + device.id : "接入设备"}
+        {device ? "修改配置 · " + device.id : "批量登记与阈值设置"}
       </h2>
       <div className="grid gap-3 md:grid-cols-2">
         <label>
@@ -130,6 +131,12 @@ function Setup({
             required
           />
         </label>
+        {channel === "dds" && (
+          <label>固定工况 · 该配置下所有 DDS 采样共用
+            <input className={field} name="dds_condition" maxLength={40}
+              defaultValue={device?.dds_condition} placeholder="工况未知或变化时留空" />
+          </label>
+        )}
         {channel === "mqtt" && (
           <label>
             订阅主题
@@ -196,11 +203,13 @@ function Setup({
   );
 }
 export default function Devices() {
+  const cache = useQueryClient();
   const [source, filter] = useState("");
   const [offset, page] = useState(0);
   const [edit, select] = useState<Device>();
   const [serial, fill] = useState("");
   const [notice, msg] = useState("");
+  const [diagnosing, diagnose] = useState("");
   const devices = useQuery({
     queryKey: ["fleet", "devices", source, offset],
     queryFn: () => get<Page<Device>>("/devices", { source, offset, limit: 30 }),
@@ -223,12 +232,30 @@ export default function Devices() {
     msg("");
     document.getElementById("setup")?.scrollIntoView();
   };
+  function inspect(id: string) {
+    diagnose(id);
+    window.scrollTo(0, 0);
+  }
+  function saved(id: string) {
+    void cache.invalidateQueries({ queryKey: ["fleet"] });
+    filter("");
+    page(0);
+    msg("配置已保存。点击设备名称查看接入状态和历史数据。");
+    inspect(id);
+  }
   return (
     <div className="space-y-5">
       <div className="flex flex-wrap items-center justify-between gap-3">
         <h1 className="text-2xl font-semibold">设备管理</h1>
-        <Button onClick={() => setup()}>接入设备</Button>
+        <div className="flex flex-wrap items-center gap-2">
+          <Link className={link} href={{ pathname: "/assets" }}>设备分组与档案 →</Link>
+          <Button onClick={() => setup()}>批量登记</Button>
+          <Button variant="primary" onClick={() => document.getElementById("wizard")?.scrollIntoView()}>
+            接入设备
+          </Button>
+        </div>
       </div>
+      {diagnosing && <ConnectionStatus id={diagnosing} close={() => diagnose("")} />}
       <div className={card}>
         <div className="flex flex-wrap gap-4">
           {[
@@ -268,15 +295,16 @@ export default function Devices() {
               {!d.enabled
                 ? "已暂停"
                 : d.last_seen > Date.now() / 1000 - 60
-                  ? "近期有采样"
+                  ? "近期入库"
                   : d.last_seen
                     ? "最近接收"
                     : "等待首帧"}{" "}
               · {stamp(d.last_seen)}
             </span>
-            <Button size="sm" onClick={() => setup("", d)}>
-              编辑
-            </Button>
+            <div className="flex gap-2">
+              <Button size="sm" onClick={() => inspect(d.id)}>连接自检</Button>
+              <Button size="sm" onClick={() => setup("", d)}>编辑</Button>
+            </div>
           </div>
         ))}
         {devices.data?.total === 0 && (
@@ -296,6 +324,9 @@ export default function Devices() {
           </div>
         )}
       </div>
+      <div id="wizard" className="scroll-mt-20">
+        <ConnectionWizard onSaved={saved} />
+      </div>
       <section className={card}>
         <h2 className="font-semibold">采集节点</h2>
         {nodes.error?.message}
@@ -314,6 +345,36 @@ export default function Devices() {
               {n.accepted ?? 0} · 拒绝 {n.rejected ?? 0} · 丢弃 {n.dropped ?? 0}
             </p>
             {n.devices.join(" / ")}
+            {n.backlog != null && (
+              <p>
+                待补传 {n.backlog} 条 · {((n.backlog_bytes ?? 0) / 1048576).toFixed(2)} MiB
+                {" "}· 已补传 {n.replayed ?? 0} 条 · 重复 {n.duplicates ?? 0} 条
+                {" "}· 隔离 {n.quarantined ?? 0} 条
+                {!!n.quarantine_evicted && " · 已淘汰隔离记录 " + n.quarantine_evicted + " 条"}
+                {!!n.oldest_pending && " · 最早积压 " + stamp(n.oldest_pending)}
+              </p>
+            )}
+            {n.diagnostics && (
+              <details>
+                <summary className="cursor-pointer">节点环境</summary>
+                {n.spool_limit_bytes != null && (
+                  <p>
+                    本地缓存 {n.spool_id} · 已用{" "}
+                    {n.spool_used_bytes == null ? "未知" : (n.spool_used_bytes / 1048576).toFixed(2)}
+                    {" "}/ {(n.spool_limit_bytes / 1048576).toFixed(2)} MiB
+                  </p>
+                )}
+                <p>
+                  网卡 {n.diagnostics.interface || "自动选择"} · DDS 域 {n.diagnostics.domain ?? "未知"}
+                  {" "}· 可用网卡 {n.diagnostics.interfaces?.join("、") || "未上报"}
+                </p>
+                <p>
+                  Go2 SDK {n.diagnostics.sdk ? "已发现" : "未检测到"} · MQTT 驱动
+                  {n.diagnostics.mqtt_driver ? "已发现" : "未检测到"}
+                  {" "}· 主题前缀 {n.diagnostics.mqtt_prefix || "未上报"}
+                </p>
+              </details>
+            )}
             {Object.entries(n.errors ?? {}).map(([k, e]) => (
               <p key={k}>
                 {k} · {e}
@@ -322,18 +383,15 @@ export default function Devices() {
           </div>
         ))}
       </section>
-      <div id="setup">
+      <div id="setup" className="scroll-mt-20">
         <Setup
           key={(edit?.id ?? serial) + (edit?.revision ?? 0) + notice}
           device={edit}
           serial={serial}
-          onSaved={() => {
+          onSaved={(id) => {
             select(undefined);
             fill("");
-            filter("");
-            page(0);
-            msg("配置已保存。点击设备名称查看接入状态和历史数据。");
-            window.scrollTo(0, 0);
+            saved(id);
           }}
         />
       </div>

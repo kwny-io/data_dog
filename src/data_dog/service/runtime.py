@@ -863,7 +863,11 @@ def _execute_investigation(tenant: str, candidate_id: str, *,
 
     # ---- P4-3：按值班表派发通知（默认关；无值班人则失败关闭）----
     # 在告警落库事务**提交之后**（独立会话）做，避免与落库事务争同一连接锁。
-    if alerting_result.get("reported") and alerting_result.get("new"):
+    new_alert = alerting_result.get("reported") and alerting_result.get("new")
+    if new_alert and cand.device_sn.startswith(("fleet.live.", "fleet.simulation.")):
+        # Registered fleet alerts go through operator review, including replay imports.
+        alerting_result["dispatch"] = {"dispatched": False, "reason": "fleet_review_required"}
+    elif new_alert:
         try:
             alerting_result["dispatch"] = notify_alert(
                 tenant, str(alerting_result.get("event_id", "")))

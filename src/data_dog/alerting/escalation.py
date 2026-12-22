@@ -13,8 +13,8 @@
 
 幂等（关键）
 ------------
-`delivery_id = hash(event_id, level)`：同一告警同一级**只投一次**。sweeper 每轮对
-同一超时行重复处理，只会 UPSERT 同一 (event_id, level) 行，不产生重复投递。
+`delivery_id = hash(event_id, level)`。显式重试待确认的首次派发会累计尝试次数。
+自动升级先认领超时记录，已存在下一级台账时跳过发送。
 
 为什么用"后台线程 + DB 时间戳"而非内存定时器
 --------------------------------------------
@@ -23,9 +23,7 @@ ack_deadline 持久在库里：进程重启后 sweeper 接着按库里时间戳�
 
 诚实边界
 --------
-- **单副本正确，多副本需租约**：sweeper 是进程内线程；多副本会各自扫、并发升级
-  （虽因幂等键收敛到同一行，但会重复投递）。生产多副本应加租约（与「缺口-5 多副本
-  协调」同源）。
+- **多副本使用租约**。对已取出的过期列表，数据库条件更新会再次核对投递是否到期。
 - **不做 7×24 运营**：本模块提供机制，**排班是人**的事（谁值哪班是运营决定）。
 - **通知可靠性 = 适配器可靠性**（见 notifiers.py）：投递失败按 outbox 语义重试，
   **不保证必达**。
@@ -124,8 +122,9 @@ class EscalationEngine:
     # ---- 单次投递（落台账 + 实发 + 回写）--------------------------------
 
     def _deliver(self, *, tenant_id: str, alert: dict[str, Any],
-                 rota: RotaEntry, now: float) -> DispatchResult:
+                 rota: RotaEntry, now: float, previous: str = "") -> DispatchResult:
         from ..storage import repository as repo
+        from ..storage.models import AlertRow
         from .notifiers import build_notification
 
         event_id = str(alert.get("event_id", ""))
@@ -138,6 +137,18 @@ class EscalationEngine:
 
         # 先落 pending 台账（不 bump attempts——attempts 记"实际发送尝试"）
         with session_scope(tenant_id=tenant_id) as s:
+            current = s.get(AlertRow, (tenant_id, event_id), with_for_update=True)
+            if current and current.state in {"closed", "resolved", "rejected", "recovering"}:
+                repo.ack_deliveries(s, tenant_id=tenant_id, event_id=event_id, at=now)
+                return DispatchResult(False, reason="no_alert")
+            # Keep both levels in one transaction, so ack always sees the active level.
+            if previous and not repo.claim_due_delivery(
+                s, tenant_id=tenant_id, delivery_id=previous, now=now, status=ESCALATED
+            ):
+                return DispatchResult(False, reason="already_handled")
+            existing = repo.get_delivery(s, tenant_id=tenant_id, delivery_id=delivery_id)
+            if existing and (previous or existing["status"] != PENDING):
+                return DispatchResult(False, reason="already_handled")
             repo.upsert_delivery(
                 s, tenant_id=tenant_id, delivery_id=delivery_id,
                 event_id=event_id, level=level, channel=route.channel,
@@ -148,13 +159,8 @@ class EscalationEngine:
         result = self._registry.send(note, route=route)
 
         with session_scope(tenant_id=tenant_id) as s:
-            repo.upsert_delivery(
-                s, tenant_id=tenant_id, delivery_id=delivery_id,
-                event_id=event_id, level=level, channel=route.channel,
-                target=route.target, assignee=route.assignee,
-                status=PENDING, sent_at=now, ack_deadline=deadline,
-                domain=str(rota.domain), bump_attempts=True,
-                last_error=(result.detail if not result.ok else ""))
+            repo.record_delivery_result(s, tenant_id=tenant_id, delivery_id=delivery_id,
+                                        error=result.detail if not result.ok else "")
 
         return DispatchResult(result.ok, delivery_id=delivery_id, level=level,
                               channel=route.channel, assignee=route.assignee,
@@ -193,7 +199,7 @@ class EscalationEngine:
             outcome = self._escalate_row(
                 tenant_id=tenant_id, event_id=event_id, level=level,
                 delivery_id=delivery_id, max_level=max_level, now=now)
-            stats[outcome] += 1
+            stats[outcome] = stats.get(outcome, 0) + 1
         return stats
 
     def _escalate_row(self, *, tenant_id: str, event_id: str, level: int,
@@ -204,10 +210,10 @@ class EscalationEngine:
         # 到顶：升级链尽头 → 该行 failed（不再升，避免无限升级）
         if level >= max_level:
             with session_scope(tenant_id=tenant_id) as s:
-                repo.set_delivery_status(
-                    s, tenant_id=tenant_id, delivery_id=delivery_id,
-                    status=FAILED, last_error="升级链尽头：达最高级仍无 ack")
-            return "failed"
+                claimed = repo.claim_due_delivery(
+                    s, tenant_id=tenant_id, delivery_id=delivery_id, now=now,
+                    status=FAILED, error="升级链尽头：达最高级仍无 ack")
+            return "failed" if claimed else "skipped"
 
         next_level = level + 1
         # 取该告警行（供领域/内容）+ 该领域下一级值班人
@@ -221,17 +227,14 @@ class EscalationEngine:
         if rota is None:
             # 下一级无人值班：无法升级。如实标（不静默），该行留待人工/运维处理。
             with session_scope(tenant_id=tenant_id) as s:
-                repo.set_delivery_status(
-                    s, tenant_id=tenant_id, delivery_id=delivery_id,
-                    status=ESCALATED, last_error="下一级无值班人")
-            return "no_next_level"
+                claimed = repo.claim_due_delivery(
+                    s, tenant_id=tenant_id, delivery_id=delivery_id, now=now,
+                    status=ESCALATED, error="下一级无值班人")
+            return "no_next_level" if claimed else "skipped"
 
-        # 先标旧行为 escalated，再投下一级（新行，level+1）
-        with session_scope(tenant_id=tenant_id) as s:
-            repo.set_delivery_status(s, tenant_id=tenant_id,
-                                     delivery_id=delivery_id, status=ESCALATED)
-        self._deliver(tenant_id=tenant_id, alert=alert, rota=rota, now=now)
-        return "escalated"
+        result = self._deliver(tenant_id=tenant_id, alert=alert, rota=rota, now=now,
+                               previous=delivery_id)
+        return "escalated" if result.delivery_id else "skipped"
 
     # ---- ack（停止升级）--------------------------------------------------
 
@@ -243,9 +246,11 @@ class EscalationEngine:
         """
         from ..alerting.lifecycle import TRANSITIONS
         from ..storage import repository as repo
+        from ..storage.models import AlertRow
 
         now = float(self._clock())
         with session_scope(tenant_id=tenant_id) as s:
+            s.get(AlertRow, (tenant_id, event_id), with_for_update=True)
             n = repo.ack_deliveries(s, tenant_id=tenant_id,
                                     event_id=event_id, at=now)
             alert = repo.get_alert(s, event_id, tenant_id=tenant_id)
@@ -264,11 +269,8 @@ class EscalationSweeper:
     为什么必须租约（多副本的正确性，不只是"省点活"）
     ------------------------------------------------
     `sweep_once` 是"列表到期行 → 逐条升级"。多副本各自扫时，两个副本会**同时**看到同一条
-    到期投递，各自走 `_escalate_row`：先 `set_delivery_status(escalated)`，再
-    `_deliver`（**先 `registry.send()`，之后才 upsert 台账**）。台账按
-    `delivery_id = hash(event_id, level)` 去重，但**通知已经发出去了**——结果是同一个
-    值班人被重复打扰（P0 场景下这是"狼来了"，会让人开始忽略告警）。
-    故用 `state/lease.py` 的租约保证同一时刻只有一个副本在扫。
+    到期投递。租约减少重复扫描。若切换持有者时已取出的列表过期，条件更新会在
+    同一事务内认领到期记录并创建下一级台账，只有认领成功的进程才调用外部渠道。
 
     语义（与租约原语一致）
     --------------------

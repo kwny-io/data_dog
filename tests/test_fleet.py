@@ -44,6 +44,60 @@ def event(i):
                 payload_inline=json.dumps({"temperature": 92+i, "torque": -8, "q": .2}))
 
 
+def test_single_joint_simulation_carries_axis_convention(api):
+    knee = "joint_motor.front_left_knee"
+    single = dict(event(0), component_hint=knee, payload_inline=json.dumps({
+        "temperature": 50, "operating_condition": "sim_walk", "axis_convention": "standard"}))
+    assert api.post(root + "/collect", headers=headers, json={"events": [single]}).is_success
+    path = root + "/devices/" + key
+    assert api.get(path + "/benchmarks").json()["axes"] == [knee]
+    invalid = dict(event(1), payload_inline=json.dumps({"temperature": 50, "axis_convention": "other"}))
+    assert api.post(root + "/collect", headers=headers, json={"events": [invalid]}).status_code == 422
+
+
+def test_first_batch_monitor_replay_and_warning_order(api):
+    data = api.post(root + "/collect", headers=headers, json={"events": [event(4)]})
+    assert data.status_code == 200, data.text
+    assert data.json()["warnings_created"] == 2
+    assert api.get(root + "/overview").json()["unread"] == 2
+    warning = api.get(root + "/warnings").json()["items"][0]
+    path = root + "/warnings/" + warning["id"]
+    body = {"note": "inspect motor", "peak_event": "obsolete"}
+    assert api.post(path + "/order", json=body).status_code == 409
+    body["peak_event"] = warning["peak_event"]
+    order = api.post(path + "/order", json=body).json()["order"]
+    assert order["history"][-1]["warning_id"] == warning["id"]
+    assert api.post(path + "/order", json=body).status_code == 409
+    assert api.get(root + "/orders", params={"order_id": order["id"]}).json()["items"] == [order]
+    assert api.get(path + "/review").json()["blocked"]
+    assert api.get(root + "/overview").json()["unread"] == 1
+    assert api.get(path + "/review", headers={"X-Tenant-Id": "foreign"}).status_code == 404
+
+
+def test_label_without_alert_and_cycle_replacement(api):
+    from datetime import datetime
+
+    start = datetime.fromisoformat(event(0)["occurred_at"].replace("Z", "+00:00")).timestamp()
+    sample = dict(event(0), payload_inline=json.dumps({"temperature": 42, "operating_condition": "walk"}))
+    assert api.post(root + "/collect", headers=headers, json={"events": [sample]}).is_success
+    path = root + "/devices/" + key
+    label = dict(component=part, started=start, ended=start + 1, kind="fault", note="field record")
+    assert api.post(path + "/labels", json=label).is_success
+    assert api.post(path + "/labels", json=label).status_code == 409
+    report = api.get(path + "/evaluation", params={"export": True}).json()
+    assert report["rule"]["fn"] == 1 and report["paired"] == 0
+    assert report["items"][0]["ai"] is None and report["runs"]["mean_usd"] is None
+    install = dict(component=part, hours=0, serial="first", at=start)
+    cycle = api.post(path + "/cycles", json=install).json()["cycle"]
+    change = dict(action="preventive", revision=1, replacement="second", note="planned",
+                  hours=10, at=start + 36000)
+    result = api.post(path + "/cycles/" + cycle["id"], json=change).json()
+    assert result["replacement"]["id"] == result["cycle"]["next_cycle_id"]
+    assert result["replacement"]["hours"] == 0
+    life = api.get(path + "/prognostics").json()["result"]["life"]
+    assert life["censored"] == 1 and life["failed"] == 0 and life["median_h"] is None
+
+
 def test_ingest_replay_and_plan(api):
     for batch in ([event(i) for i in range(6)], [event(6)]):
         output = api.post(root+"/collect", headers=headers, json={"events": batch})
@@ -64,6 +118,43 @@ def test_ingest_replay_and_plan(api):
     plan = api.post(path+"/plan").json()["items"]
     assert plan[0]["urgent"] and plan == api.post(path+"/plan").json()["items"]
     assert api.get(root+"/overview").json()["pending"] == 1
+
+
+def test_reviewed_dispatch_requires_live_fresh_evidence_and_one_confirmation(api, monkeypatch):
+    from datetime import datetime, timezone
+
+    from data_dog.service.routes import fleet_response
+
+    sent = []
+
+    def record(tenant, event_id):
+        sent.append((tenant, event_id))
+        return {"dispatched": True}
+
+    monkeypatch.setattr(fleet_response, "notify_alert", record)
+    monkeypatch.setattr(fleet_response.settings, "notify_enabled", lambda: True)
+    live = "fleet.live.A"
+    spec = dict(profile, source="live", channel="http", revision=1)
+    assert api.post(root + "/devices", json={"devices": [spec]}).is_success
+    now = datetime.now(timezone.utc).isoformat()
+    e = dict(event(4), occurred_at=now, received_at=now)
+    assert api.post(root + "/collect", headers={"X-Device-Sn": live}, json={"events": [e]}).is_success
+    warning = api.get(root + "/warnings", params={"source": "live"}).json()["items"][0]
+    path = root + "/warnings/" + warning["id"]
+    with session_scope(tenant_id="local") as s:
+        repo.save_alert(s, dict(event_id="alert", state="confirmed", component_ref=part,
+                               detected_at=now, device_ref=make_device_ref(live)), tenant_id="local")
+    option = api.get(path + "/review").json()["options"][0]
+    link = dict(event_id="alert", alert_revision=option["revision"], peak_event=warning["peak_event"])
+    order = api.post(path + "/order", json={**link, "note": "same event"}).json()["order"]
+    request = dict(link, order_id=order["id"], confirm=True)
+    for change in ({"confirm": False}, {"confirm": "true"}, {"peak_event": "stale"},
+                   {"order_id": "wrong"}, {"alert_revision": -1}):
+        assert api.post(path + "/notify", json={**request, **change}).status_code in (409, 422)
+    assert not sent
+    assert api.post(path + "/notify", json=request).json()["dispatched"]
+    assert api.post(path + "/notify", json=request).status_code == 409
+    assert sent == [("local", "alert")]
 
 
 def test_atomic_configuration(api):

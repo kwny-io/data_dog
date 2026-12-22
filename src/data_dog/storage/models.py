@@ -67,6 +67,98 @@ class FleetDevice(Base):
     __table_args__ = (Index("ix_fleet_claim", "tenant_id", "channel", "enabled", "lease_until"),)
 
 
+class FleetAsset(Base):
+    __tablename__ = "fleet_assets"
+    tenant_id: Mapped[str] = mapped_column(String(80), primary_key=True)
+    device_id: Mapped[str] = mapped_column(String(80), primary_key=True)
+    group_name: Mapped[str] = mapped_column(String(100), default="")
+    revision: Mapped[int] = mapped_column(Integer, default=1)
+    details: Mapped[dict[str, Any]] = mapped_column(JsonType, default=dict)
+    updated: Mapped[float] = mapped_column(Float, default=_now)
+    __table_args__ = (Index("ix_fleet_asset_group", "tenant_id", "group_name", "device_id"),)
+
+
+class PartCycle(Base):
+    """One installed component, from installation until failure or censoring."""
+    __tablename__ = "part_cycles"
+    tenant_id: Mapped[str] = mapped_column(String(80), primary_key=True)
+    cycle_id: Mapped[str] = mapped_column(String(40), primary_key=True)
+    device_id: Mapped[str] = mapped_column(String(80))
+    component: Mapped[str] = mapped_column(String(120))
+    serial: Mapped[str] = mapped_column(String(100), default="")
+    installed: Mapped[float] = mapped_column(Float)
+    ended: Mapped[float | None] = mapped_column(Float, nullable=True)
+    hours: Mapped[float] = mapped_column(Float, default=0)
+    outcome: Mapped[str] = mapped_column(String(20), default="active")
+    revision: Mapped[int] = mapped_column(Integer, default=1)
+    updated: Mapped[float] = mapped_column(Float, default=_now)
+    details: Mapped[dict[str, Any]] = mapped_column(JsonType, default=dict)
+    __table_args__ = (
+        Index("ix_part_cycle_history", "tenant_id", "device_id", "component", "installed"),
+        Index("ix_part_cycle_cohort", "tenant_id", "component", "outcome", "hours"),
+        Index("ix_part_cycle_active", "tenant_id", "device_id", "component", unique=True,
+              sqlite_where=text("outcome = 'active'"), postgresql_where=text("outcome = 'active'")),
+    )
+
+
+class FleetLabel(Base):
+    """Independent, versioned ground truth, including intervals with no alerts."""
+    __tablename__ = "fleet_labels"
+    tenant_id: Mapped[str] = mapped_column(String(80), primary_key=True)
+    label_id: Mapped[str] = mapped_column(String(40), primary_key=True)
+    device_id: Mapped[str] = mapped_column(String(80))
+    component: Mapped[str] = mapped_column(String(120))
+    started: Mapped[float] = mapped_column(Float)
+    ended: Mapped[float] = mapped_column(Float)
+    kind: Mapped[str] = mapped_column(String(24))
+    revision: Mapped[int] = mapped_column(Integer, default=1)
+    updated: Mapped[float] = mapped_column(Float, default=_now)
+    details: Mapped[dict[str, Any]] = mapped_column(JsonType, default=dict)
+    __table_args__ = (Index("ix_fleet_labels_interval", "tenant_id", "device_id",
+                            "component", "started", "ended"),)
+
+
+class FleetMonitor(Base):
+    """Bounded rolling detector state. Serialized by the owning FleetDevice row."""
+    __tablename__ = "fleet_monitors"
+    tenant_id: Mapped[str] = mapped_column(String(80), primary_key=True)
+    device_id: Mapped[str] = mapped_column(String(80), primary_key=True)
+    revision: Mapped[int] = mapped_column(Integer)
+    updated: Mapped[float] = mapped_column(Float)
+    snapshot: Mapped[dict[str, Any]] = mapped_column(JsonType)
+
+
+class FleetWarning(Base):
+    __tablename__ = "fleet_warnings"
+    tenant_id: Mapped[str] = mapped_column(String(80), primary_key=True)
+    warning_id: Mapped[str] = mapped_column(String(40), primary_key=True)
+    device_id: Mapped[str] = mapped_column(String(80))
+    component: Mapped[str] = mapped_column(String(120))
+    signal: Mapped[str] = mapped_column(String(24))
+    state: Mapped[str] = mapped_column(String(16))
+    level: Mapped[str] = mapped_column(String(16))
+    started: Mapped[float] = mapped_column(Float)
+    updated: Mapped[float] = mapped_column(Float)
+    acknowledged: Mapped[float] = mapped_column(Float, default=0)
+    details: Mapped[dict[str, Any]] = mapped_column(JsonType)
+    __table_args__ = (
+        Index("ix_fleet_warnings_time", "tenant_id", "device_id", "started"),
+        Index("ix_fleet_warnings_state", "tenant_id", "state", "updated"),
+    )
+
+
+class FleetMinute(Base):
+    __tablename__ = "fleet_minutes"
+    tenant_id: Mapped[str] = mapped_column(String(80), primary_key=True)
+    device_id: Mapped[str] = mapped_column(String(80), primary_key=True)
+    minute: Mapped[int] = mapped_column(BigInteger, primary_key=True)
+    samples: Mapped[int] = mapped_column(BigInteger)
+    crossings: Mapped[int] = mapped_column(BigInteger)
+    temperature: Mapped[float | None] = mapped_column(Float, nullable=True)
+    current: Mapped[float | None] = mapped_column(Float, nullable=True)
+    torque: Mapped[float | None] = mapped_column(Float, nullable=True)
+
+
 class FleetNode(Base):
     __tablename__ = "fleet_nodes"
     tenant_id: Mapped[str] = mapped_column(String(80), primary_key=True)
@@ -145,9 +237,11 @@ class CandidateRow(Base):
     evidence_refs: Mapped[list[str]] = mapped_column(JsonType, default=list)
     detector_provenance: Mapped[str] = mapped_column(String(160), default="")
     created_at: Mapped[float] = mapped_column(Float, index=True, default=_now)
+    updated_at: Mapped[float] = mapped_column(Float, default=_now, onupdate=_now)
 
     __table_args__ = (
         Index("ix_cand_dev_comp", "device_sn", "component_ref"),
+        Index("ix_cand_tenant_updated", "tenant_id", "updated_at", "candidate_id"),
         # 控制台/保留清理的常用路径：tenant 过滤 + created_at 排序（列尾带上 tiebreaker）
         Index("ix_cand_tenant_created", "tenant_id", "created_at", "candidate_id"),
     )
@@ -383,6 +477,8 @@ class InvestigationRunLogRow(Base):
 
     tenant_id: Mapped[str] = mapped_column(String(80), primary_key=True, index=True)
     run_id: Mapped[str] = mapped_column(String(120), primary_key=True)
+    trace_id: Mapped[str] = mapped_column(String(64), index=True, default="", server_default="")
+    request_id: Mapped[str] = mapped_column(String(64), default="", server_default="")
     candidate_id: Mapped[str] = mapped_column(String(80), index=True, default="")
     kind: Mapped[str] = mapped_column(String(16), default="sync")            # sync | async
     status: Mapped[str] = mapped_column(String(20), index=True, default="")  # succeeded/failed/cancelled

@@ -28,7 +28,7 @@ from data_dog.service.deps import (
     require_tenant_or_ops,
 )
 
-# 快照：50 条端点的 (method, path) 与**注册顺序**（有意增删/重排时同步更新它）。
+# 快照记录端点的 (method, path) 与注册顺序。
 ROUTES = (
     ("GET", "/healthz"),
     ("GET", "/readyz"),
@@ -69,6 +69,29 @@ ROUTES = (
     ("POST", "/v1/fleet/orders"),
     ("POST", "/v1/fleet/orders/{oid}"),
     ("GET", "/v1/fleet/devices/{key}/lifetime"),
+    ("GET", "/v1/fleet/setup/sources"),
+    ("POST", "/v1/fleet/setup/check"),
+    ("GET", "/v1/fleet/devices/{key}/connection"),
+    ("GET", "/v1/fleet/monitor"),
+    ("GET", "/v1/fleet/warnings"),
+    ("POST", "/v1/fleet/warnings/{wid}/ack"),
+    ("GET", "/v1/fleet/devices/{key}/trends"),
+    ("GET", "/v1/fleet/devices/{key}/stream"),
+    ("GET", "/v1/fleet/assets"),
+    ("POST", "/v1/fleet/devices/{key}/asset"),
+    ("GET", "/v1/fleet/devices/{key}/cycles"),
+    ("POST", "/v1/fleet/devices/{key}/cycles"),
+    ("POST", "/v1/fleet/devices/{key}/cycles/{cycle_id}"),
+    ("POST", "/v1/fleet/devices/{key}/labels"),
+    ("GET", "/v1/fleet/devices/{key}/evaluation"),
+    ("GET", "/v1/fleet/devices/{key}/prognostics"),
+    ("GET", "/v1/fleet/warnings/{wid}/review"),
+    ("POST", "/v1/fleet/warnings/{wid}/order"),
+    ("POST", "/v1/fleet/warnings/{wid}/notify"),
+    ("GET", "/v1/fleet/devices/{key}/benchmarks"),
+    ("GET", "/v1/fleet/operations/queues"),
+    ("POST", "/v1/fleet/operations/retention/preview"),
+    ("POST", "/v1/fleet/operations/retention/purge"),
     ("POST", "/v1/knowledge/documents"),
     ("GET", "/v1/knowledge/documents"),
     ("GET", "/v1/knowledge/search"),
@@ -138,7 +161,7 @@ def _dependency_calls(route: APIRoute) -> set:
 
 
 def test_route_table_matches_snapshot():
-    """50 条端点一条不多、一条不少，且**注册顺序**与快照一致。"""
+    """端点集合和注册顺序与快照一致。"""
     actual = _route_pairs()
     expected = list(ROUTES)
     if actual != expected:

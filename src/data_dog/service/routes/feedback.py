@@ -4,6 +4,7 @@
 """
 from __future__ import annotations
 
+import time
 from typing import Any
 
 from fastapi import APIRouter, Depends, HTTPException
@@ -88,6 +89,8 @@ def submit_feedback(
                                      to_state=target,
                                      reason=f"人工反馈：{kind}")
                 applied = target
+                if target in ("closed", "rejected"):
+                    repo.ack_deliveries(s, tenant_id=tenant, event_id=event_id, at=time.time())
         updated = repo.get_alert(s, event_id, tenant_id=tenant)
 
     return {

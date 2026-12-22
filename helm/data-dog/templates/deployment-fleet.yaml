@@ -21,14 +21,40 @@
 {{- if and (not $sharedSecret) (not .Values.config.DD_DATABASE_URL) }}
 {{- fail "fleet requires a shared PostgreSQL DD_DATABASE_URL in the chart Secret or config" }}
 {{- end }}
+{{- if .Values.fleet.spool.persistent }}
+apiVersion: v1
+kind: Service
+metadata:
+  name: {{ include "data-dog.fullname" . }}-fleet
+spec:
+  clusterIP: None
+  selector:
+    {{- include "data-dog.selectorLabels" . | nindent 4 }}
+    app.kubernetes.io/component: fleet
+---
+{{- end }}
 apiVersion: apps/v1
-kind: Deployment
+kind: {{ ternary "StatefulSet" "Deployment" .Values.fleet.spool.persistent }}
 metadata:
   name: {{ include "data-dog.fullname" . }}-fleet
   labels:
     {{- include "data-dog.labels" . | nindent 4 }}
     app.kubernetes.io/component: fleet
 spec:
+  {{- if .Values.fleet.spool.persistent }}
+  serviceName: {{ include "data-dog.fullname" . }}-fleet
+  volumeClaimTemplates:
+    - metadata:
+        name: spool
+      spec:
+        accessModes: ["ReadWriteOnce"]
+        {{- with .Values.fleet.spool.storageClass }}
+        storageClassName: {{ . | quote }}
+        {{- end }}
+        resources:
+          requests:
+            storage: {{ .Values.fleet.spool.size | quote }}
+  {{- end }}
   replicas: {{ .Values.fleet.replicas }}
   selector:
     matchLabels:
@@ -43,6 +69,11 @@ spec:
         checksum/config: {{ include (print $.Template.BasePath "/configmap.yaml") . | sha256sum }}
     spec:
       serviceAccountName: {{ include "data-dog.serviceAccountName" . }}
+      {{- if not .Values.fleet.spool.persistent }}
+      volumes:
+        - name: spool
+          emptyDir: {}
+      {{- end }}
       {{- with .Values.imagePullSecrets }}
       imagePullSecrets:
         {{- toYaml . | nindent 8 }}
@@ -59,6 +90,9 @@ spec:
           imagePullPolicy: {{ .Values.image.pullPolicy }}
           command: ["python", "-m", "data_dog.fleet_worker"]
           args: ["--tenant", {{ $tenant | quote }}]
+          volumeMounts:
+            - name: spool
+              mountPath: /var/lib/data-dog/fleet
           envFrom:
             {{- include "data-dog.envFrom" . | nindent 12 }}
           env:
@@ -85,6 +119,12 @@ spec:
             {{- end }}
             - name: DD_FLEET_DDS_DEVICE
               value: ""
+            - name: DD_FLEET_SPOOL_DIR
+              value: /var/lib/data-dog/fleet
+            - name: DD_FLEET_NODE_ID
+              valueFrom:
+                fieldRef:
+                  fieldPath: metadata.name
             - name: DD_FLEET_MQTT_PREFIX
               value: {{ $prefix | quote }}
             - name: DD_FLEET_CAPACITY

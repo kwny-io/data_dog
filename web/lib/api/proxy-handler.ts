@@ -64,6 +64,8 @@ export async function proxyRequest(
 
   const target = buildUpstreamUrl(cfg, apiPath, new URL(req.url).search);
   const method = req.method.toUpperCase();
+  const isFleetStream =
+    method === "GET" && /^v1\/fleet\/devices\/[^/]+\/stream$/.test(apiPath);
   const hasBody = method !== "GET" && method !== "HEAD";
 
   let upstream: Response;
@@ -76,18 +78,24 @@ export async function proxyRequest(
       // service's own contract stays visible (same stance as the Python side).
       redirect: "manual",
       cache: "no-store",
+      ...(isFleetStream ? { signal: req.signal } : {}),
     });
   } catch (err) {
     const detail = err instanceof Error ? `${err.name}: ${err.message}` : String(err);
     return errorJson(503, "unavailable", `后端不可达：${detail}`);
   }
 
-  const payload = await upstream.arrayBuffer();
   const headers = new Headers();
   for (const name of FORWARD_RESPONSE_HEADERS) {
     const value = upstream.headers.get(name);
     if (value) headers.set(name, value);
   }
   headers.set("Cache-Control", "no-store");
+  if (isFleetStream && upstream.ok && headers.get("content-type")?.startsWith("text/event-stream")) {
+    headers.set("X-Accel-Buffering", "no");
+    headers.set("Cache-Control", "no-store, no-transform");
+    return new Response(upstream.body, { status: upstream.status, headers });
+  }
+  const payload = await upstream.arrayBuffer();
   return new Response(payload, { status: upstream.status, headers });
 }

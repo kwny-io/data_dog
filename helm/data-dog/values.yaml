@@ -217,6 +217,11 @@ fleet:
   # 指向包含 DD_STREAM_MQTT_URL 的外部 Secret。留空时沿用共享配置。
   mqttSecretName: ""
   capacity: 24
+  spool:
+    # Enable before the first rollout to retain each collector's queue across pod replacement.
+    persistent: false
+    size: 2Gi
+    storageClass: ""
   resources: {}
 
 # ---- 数据保留清理（④）：删过期数据。与分区维护**刻意分开**（结构变更 vs 删数据）----

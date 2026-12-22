@@ -1,10 +1,18 @@
 "use client";
-import { useParams } from "next/navigation";
+import { useParams, useSearchParams } from "next/navigation";
 import Link from "next/link";
-import { useMemo, useState } from "react";
+import { Suspense, useMemo, useState } from "react";
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
 import { Button } from "@/components/ui/primitives";
 import { DeviceStudio } from "@/components/DeviceStudio";
+import { LiveMonitor } from "@/components/LiveMonitor";
+import { LiveTrends } from "@/components/LiveTrends";
+import { DeviceLifecycle } from "@/components/DeviceLifecycle";
+import { ReplayLabel } from "@/components/IntervalEvaluation";
+import { Prognostics } from "@/components/Prognostics";
+import { FleetBenchmarks } from "@/components/FleetBenchmarks";
+import { FaultScenario } from "@/components/FaultScenario";
+import { toSamples, useLiveFrames } from "@/lib/fleet-live";
 import { parseLog } from "@/components/DeviceCheck";
 import { exampleRun, type Sample } from "@/lib/telemetry-replay";
 import { componentName } from "@/lib/vocabulary";
@@ -20,6 +28,7 @@ import {
   type History,
   type Life,
   type Health,
+  type FleetWarning,
 } from "@/lib/fleet";
 
 function Connection({ d }: { d: Device }) {
@@ -140,6 +149,16 @@ function Connection({ d }: { d: Device }) {
               </Button>
             )}
           </div>
+          {d.source === "simulation" && (
+            <fieldset disabled={upload.isPending}>
+              <FaultScenario device={d} preview={items => {
+                upload.reset();
+                fail("");
+                update("");
+                set(items);
+              }} />
+            </fieldset>
+          )}
           {rows[0] && (
             <div className="space-y-2">
               <p>
@@ -174,7 +193,10 @@ function Maintenance({ d, health }: { d: Device; health: Health[] }) {
   const cache = useQueryClient();
   const plan = useMutation({
     mutationFn: () => post<{ items: unknown[] }>("/devices/" + d.id + "/plan", {}),
-    onSuccess: () => void cache.invalidateQueries({ queryKey: ["fleet"] }),
+    onSuccess: () => {
+      void cache.invalidateQueries({ queryKey: ["fleet", "orders"] });
+      void cache.invalidateQueries({ queryKey: ["fleet", "overview"] });
+    },
   });
   const life = useQuery({
     queryKey: ["fleet", "life", d.id, part, age],
@@ -247,7 +269,7 @@ function Maintenance({ d, health }: { d: Device; health: Health[] }) {
         {plan.data && "关联 " + plan.data.items.length + " 个工单，已有待办自动复用"}
         {plan.error?.message}
       </div>
-      <h3 className="font-semibold">剩余寿命估算 · {environment(d)}样本</h3>
+      <h3 className="font-semibold">历史工单失效回顾 · {environment(d)}样本</h3>
       <div className="grid gap-3 md:grid-cols-2">
         <select
           className={field}
@@ -293,43 +315,81 @@ function Maintenance({ d, health }: { d: Device; health: Health[] }) {
   );
 }
 export default function DevicePage() {
+  return <Suspense fallback="正在读取设备…"><DeviceRoute /></Suspense>;
+}
+
+type Focus = Pick<FleetWarning, "component" | "start">;
+
+function warningWindow(w: Focus): Record<string, string> {
+  return {
+    start: new Date((Math.floor(w.start) - 30) * 1000).toISOString(),
+    end: new Date((Math.ceil(w.start) + 30) * 1000).toISOString(),
+    component: w.component,
+  };
+}
+
+function DeviceRoute() {
   const id = decodeURIComponent(useParams<{ id: string }>().id);
-  const [filters, apply] = useState<Record<string, string>>({});
+  const query = useSearchParams();
+  const start = Number(query.get("at"));
+  const component = query.get("component") ?? "";
+  const initial = component && component.length <= 120 && start > 0 && start < 253402300769
+    ? { start, component } : undefined;
+  return <DeviceSession key={JSON.stringify([id, initial])} id={id} initial={initial} />;
+}
+
+function localTime(iso?: string) {
+  if (!iso) return "";
+  const date = new Date(iso);
+  return new Date(date.getTime() - date.getTimezoneOffset() * 60000)
+    .toISOString()
+    .slice(0, 23);
+}
+
+function DeviceSession({ id, initial }: { id: string; initial?: Focus }) {
+  const [mode, switchTo] = useState<"live" | "history" | undefined>(initial ? "history" : undefined);
+  const [focus, setFocus] = useState<Focus | undefined>(initial);
+  const [revision, resetPage] = useState(0);
+  const [filters, apply] = useState<Record<string, string>>(() => initial ? warningWindow(initial) : {});
   const [before, seek] = useState("");
   const data = useQuery({
-    queryKey: ["fleet", "history", id, filters, before],
+    queryKey: ["fleet", "history", id, filters, before, revision],
     queryFn: () =>
       get<History>("/devices/" + encodeURIComponent(id) + "/history", {
         legacy: "true",
         before,
         ...filters,
       }),
-    refetchInterval: before || filters.end ? false : 15000,
+    refetchOnWindowFocus: false,
+    refetchOnReconnect: false,
+    gcTime: 0,
     retry: false,
   });
-  const info = data.data,
-    d = info?.device;
-  const samples = useMemo<Sample[]>(
-    () =>
-      info?.items
-        .filter(
-          (r) =>
-            Number.isFinite(r.metrics?.temperature) &&
-            Number.isFinite(Date.parse(r.occurred_at)),
-        )
-        .map((r) => ({
-          ...r.metrics,
-          id: r.event_id,
-          device: id,
-          part: r.component_ref,
-          time: Date.parse(r.occurred_at),
-          value: r.metrics.temperature!,
-          firmware: d?.firmware ?? "",
-          raw: "",
-        }))
-        .sort((a, b) => a.time - b.time) ?? [],
-    [info, d, id],
+  const info = data.data;
+  const available = !!info?.device?.enabled && info.device.channel !== "file";
+  const live = available && mode !== "history";
+  const stream = useLiveFrames(id, live);
+  const current = live ? stream.snapshot ?? info : info;
+  const d = current?.device;
+  const monitor = current?.monitor;
+  const online = live && !!d?.enabled && d.channel !== "file" &&
+    stream.transport === "stream" && !!monitor?.quality.fresh && !monitor.quality.replayed;
+  const samples = useMemo(
+    () => toSamples(info?.items ?? [], id, info?.device?.firmware ?? ""),
+    [info, id],
   );
+
+  function showHistory(criteria: Record<string, string>, warning?: FleetWarning) {
+    switchTo("history");
+    setFocus(warning);
+    apply(criteria);
+    seek("");
+    resetPage((n) => n + 1);
+  }
+
+  function replayAlert(warning: FleetWarning) {
+    showHistory(warningWindow(warning), warning);
+  }
   return (
     <div className="space-y-5">
       <Link className={link} href="/devices">
@@ -339,83 +399,153 @@ export default function DevicePage() {
         {d ? environment(d) + " · " + (d.name || d.serial) : id}
       </h1>
       {d && <Connection key={d.id + d.revision} d={d} />}
-      <form
-        className={card}
-        onSubmit={(e) => {
-          e.preventDefault();
-          const fields = new FormData(e.currentTarget);
-          const iso = (key: string) =>
-            fields.get(key) ? new Date(String(fields.get(key))).toISOString() : "";
-          apply({
-            start: iso("start"),
-            end: iso("end"),
-            component: String(fields.get("component")).trim(),
-          });
-          seek("");
-        }}
-      >
-        <strong>历史回放 · 每页最多 1,200 条</strong>
-        <div className="grid items-end gap-2 md:grid-cols-4">
-          <label>
-            起始时间
-            <input className={field} type="datetime-local" name="start" />
-          </label>
-          <label>
-            结束时间
-            <input className={field} type="datetime-local" name="end" />
-          </label>
-          <label>
-            部件编号
-            <input className={field} list="parts" name="component" placeholder="全部" />
-            <datalist id="parts">
-              {info?.health.map((h) => (
-                <option key={h.component} value={h.component}>
-                  {componentName(h.component)}
-                </option>
-              ))}
-            </datalist>
-          </label>
-          <Button type="submit">筛选记录</Button>
+      {d && (
+        <div className="flex flex-wrap items-center gap-3 text-sm">
+          <Button
+            variant={live ? "primary" : "secondary"}
+            aria-pressed={live}
+            disabled={!available}
+            onClick={() => switchTo("live")}
+          >跟随采集</Button>
+          <Button
+            aria-pressed={!live}
+            variant={!live ? "primary" : "secondary"}
+            onClick={() => switchTo("history")}
+          >历史回放</Button>
+          <span role="status" className={online ? link : "text-ink-muted"}>
+            {live
+              ? !d.enabled || d.channel === "file" ? "采集已暂停或来源已切换，请刷新配置"
+                : {
+                    connecting: "正在订阅采集数据…",
+                    stream: online ? "实时同步 · SSE" : "推送已连接 · 等待新鲜采样",
+                    polling: "推送不可用 · 已切换为每 3 秒轮询",
+                    offline: "未收到推送 · 正在重试，保留上次读数",
+                  }[stream.transport]
+              : d.channel === "file" ? "文件来源 · 仅历史回放"
+                : !d.enabled ? "采集已暂停 · 仅历史回放" : "历史快照 · 切换视图会保留本页回放位置"}
+          </span>
+          <button type="button" className={link} onClick={() => void data.refetch()}>刷新快照与配置</button>
         </div>
-        <div className="flex flex-wrap items-center gap-3">
-          <button
-            className={link}
-            type="reset"
-            onClick={() => {
-              apply({});
-              seek("");
-            }}
-          >
-            返回最新
-          </button>
-          {info?.before && (
-            <button className={link} type="button" onClick={() => seek(info.before!)}>
-              更早记录 →
-            </button>
-          )}
-          {data.isLoading
-            ? "读取中…"
-            : (data.error?.message ??
-              "可回放 " +
-                samples.length +
-                " / " +
-                info?.items.length +
-                " 条 · 需要时间和温度")}
-        </div>
-      </form>
-      {!!samples.length && (
-        <DeviceStudio
-          key={id + before + JSON.stringify(filters) + d?.revision}
-          archive={{
-            rows: samples,
-            label: d ? environment(d) + " · " + d.serial : "原始来源未分类 · " + id,
-            temperature: d?.temperature ?? 95,
-            current: d?.current,
-            torque: d?.torque,
-          }}
+      )}
+      {monitor && (
+        <LiveMonitor
+          monitor={monitor}
+          frozen={!live || !d?.enabled || !stream.snapshot || stream.transport === "offline"}
+          onReplay={replayAlert}
         />
       )}
-      {d && info && !!info.health.length && <Maintenance d={d} health={info.health} />}
+      {live && d && (
+        stream.rows.length ? (
+          <DeviceStudio
+            key={"stream-" + d.id + d.revision}
+            archive={{
+              live: true,
+              smooth: online,
+              rows: stream.rows,
+              label: environment(d) + " · " + d.serial + (online ? " · 实时" : " · 最近读数"),
+              temperature: d.temperature,
+              current: d.current,
+              torque: d.torque,
+            }}
+          />
+        ) : <p className={card}>等待首批可显示的温度和关节采样。可切换到历史回放查看已有数据。</p>
+      )}
+      <div hidden={live} className="space-y-5">
+        <form
+          key={revision}
+          className={card}
+          onSubmit={(e) => {
+            e.preventDefault();
+            const fields = new FormData(e.currentTarget);
+            const iso = (key: string) =>
+              fields.get(key) ? new Date(String(fields.get(key))).toISOString() : "";
+            showHistory({
+              start: iso("start"),
+              end: iso("end"),
+              component: String(fields.get("component")).trim(),
+            });
+          }}
+        >
+          <strong>历史回放 · 每页最多 1,200 条</strong>
+          <div className="grid items-end gap-2 md:grid-cols-4">
+            <label>
+              起始时间
+              <input className={field} type="datetime-local" step="0.001" defaultValue={localTime(filters.start)} name="start" />
+            </label>
+            <label>
+              结束时间
+              <input className={field} type="datetime-local" step="0.001" defaultValue={localTime(filters.end)} name="end" />
+            </label>
+            <label>
+              部件编号
+              <input className={field} list="parts" name="component" defaultValue={filters.component} placeholder="全部" />
+              <datalist id="parts">
+                {info?.health.map((h) => (
+                  <option key={h.component} value={h.component}>
+                    {componentName(h.component)}
+                  </option>
+                ))}
+              </datalist>
+            </label>
+            <Button type="submit">筛选记录</Button>
+          </div>
+          <div className="flex flex-wrap items-center gap-3">
+            <button
+              className={link}
+              type="reset"
+              onClick={() => showHistory({})}
+            >
+              返回最新
+            </button>
+            {info?.before && (
+              <button className={link} type="button" onClick={() => { setFocus(undefined); seek(info.before!); }}>
+                更早记录 →
+              </button>
+            )}
+            {data.isLoading
+              ? "读取中…"
+              : (data.error?.message ??
+                "可回放 " +
+                  samples.length +
+                  " / " +
+                  info?.items.length +
+                  " 条 · 需要时间和温度")}
+          </div>
+          {focus && <p>定位时间 · {componentName(focus.component)} · {stamp(focus.start)}
+            {!!samples.length && " · 已定位至就近采样"}</p>}
+        </form>
+        {!live && d && !!info?.items.length && (
+          <ReplayLabel key={id + "/" + revision + "/" + before} device={d} points={info.items} />
+        )}
+        {!!samples.length && (mode != null || !available) && (
+          <DeviceStudio
+            key={id + before + revision + info?.device?.revision}
+            suspended={live}
+            archive={{
+              rows: samples,
+              focus: focus == null ? undefined : focus.start * 1000,
+              label: info?.device ? environment(info.device) + " · " + info.device.serial : "原始来源未分类 · " + id,
+              temperature: info?.device?.temperature ?? 95,
+              current: info?.device?.current,
+              torque: info?.device?.torque,
+            }}
+          />
+        )}
+      </div>
+      {d && (
+        <LiveTrends
+          device={d}
+          follow={live}
+          onReplay={(start, end) => showHistory({
+            start: new Date(start * 1000).toISOString(),
+            end: new Date(end * 1000 - 1).toISOString(),
+          })}
+        />
+      )}
+      {d && current && !!current.health.length && <Maintenance d={d} health={current.health} />}
+      {d && <DeviceLifecycle key={"asset-" + d.id} device={d} />}
+      {d && <Prognostics key={"rul-" + d.id} device={d} />}
+      {d && <FleetBenchmarks device={d} />}
     </div>
   );
 }

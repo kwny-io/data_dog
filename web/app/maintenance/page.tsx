@@ -25,6 +25,7 @@ const states = {
 };
 const labels: Record<string, string> = {
   create: "建单",
+  warning: "关联预警",
   assign: "派工",
   repair: "提交复检",
   pass: "复检通过",
@@ -82,6 +83,14 @@ function Ticket({ item }: { item: Order }) {
         {item.history.map((e, i) => (
           <p key={i} className="break-all">
             {stamp(e.at)} · {labels[e.action]} {e.owner} · {e.note}
+            {e.warning_id && e.start != null && <>
+              {" · "}<Link className={link} href={{
+                pathname: detail(item.device_id), query: { at: e.start, component: item.component },
+              }}>回放预警起点 →</Link>
+              <span className="block text-xs text-ink-muted">
+                {e.signal} 峰值 {e.peak} · 证据 {e.peak_event} · 预警 {e.warning_id}
+              </span>
+            </>}
           </p>
         ))}
       </details>
@@ -146,12 +155,13 @@ function Ticket({ item }: { item: Order }) {
 function Orders() {
   const params = useSearchParams();
   const device_id = params.get("device") || "",
-    event_id = params.get("event") || "";
+    event_id = params.get("event") || "",
+    order_id = params.get("order_id") || "";
   const [offset, page] = useState(0);
   const result = useQuery({
-    queryKey: ["fleet", "orders", device_id, event_id, offset],
+    queryKey: ["fleet", "orders", device_id, event_id, offset, order_id],
     queryFn: () =>
-      get<Page<Order>>("/orders", { device_id, event_id, limit: 25, offset }),
+      get<Page<Order>>("/orders", { device_id, event_id, order_id, limit: 25, offset }),
     refetchInterval: 15000,
   });
   return (
@@ -160,7 +170,7 @@ function Orders() {
         <h1 className="text-2xl font-semibold">
           维修工单 · {result.data?.total ?? "—"}
         </h1>
-        {(device_id || event_id) && (
+        {(device_id || event_id || order_id) && (
           <Link href="/maintenance" className={link} onClick={() => page(0)}>
             查看全部工单
           </Link>
@@ -172,7 +182,7 @@ function Orders() {
           已确认告警
         </Link>{" "}
         或{" "}
-        <Link className={link} href="/devices">
+        <Link className={link} href={{ pathname: "/monitor" }}>
           设备预警
         </Link>{" "}
         建单。复检通过后自动关闭关联告警并记录维修反馈。

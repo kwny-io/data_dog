@@ -7,12 +7,15 @@ import { ThemeToggle } from "@/components/ThemeToggle";
 import { TechToggle } from "@/components/TechToggle";
 import { TenantBadge } from "@/components/TenantBadge";
 import { HealthBadge } from "@/components/HealthBadge";
+import { WarningBadge } from "@/components/FleetSummary";
 import { Logo } from "@/components/Logo";
 import clsx from "clsx";
 
 const NAV = [
   { href: "/", label: "仪表盘", hint: "服务健康与业务量" },
   { href: "/devices", label: "设备", hint: "接入、回放与节点" },
+  { href: "/assets", label: "档案", hint: "设备分组与部件履历" },
+  { href: "/monitor", label: "监测", hint: "数据质量与持续预警" },
   { href: "/maintenance", label: "维修", hint: "派工与复检" },
   { href: "/investigate", label: "调查台", hint: "候选 → 调查 → 报告" },
   { href: "/alerts", label: "告警", hint: "状态机与投递" },
@@ -60,6 +63,7 @@ function TopBar() {
           <span className="hidden sm:inline-flex">
             <TechToggle />
           </span>
+          <WarningBadge />
           <HealthBadge />
           <ThemeToggle />
         </div>

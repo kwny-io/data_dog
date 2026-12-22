@@ -197,7 +197,7 @@ export function exampleRun() {
           occurred_at: stamp,
           received_at: stamp,
           component_hint: part,
-          payload_inline: JSON.stringify({ temperature: value, ...motion }),
+          payload_inline: JSON.stringify({ temperature: value, operating_condition: "sim_walk", ...motion }),
         });
         samples.push({
           ...motion,
