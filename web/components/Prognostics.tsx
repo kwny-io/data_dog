@@ -30,6 +30,15 @@ type Signal = {
   historical_shift: boolean;
   status: keyof typeof verdicts;
 };
+type Adaptive = {
+  signal: keyof typeof metrics;
+  baseline: number | null;
+  suggested: number | null;
+  limit: number | null;
+  windows: number;
+  samples: number;
+  status: "suggested" | "capped" | "unknown_condition" | "insufficient" | "unconfigured" | "conflict";
+};
 type Prognosis = {
   component: string;
   condition: string;
@@ -62,6 +71,7 @@ type Prognosis = {
     horizons: { hours: number; survival: number; at_risk: number }[];
   };
   signals: Signal[];
+  adaptive?: Adaptive[];
   advice: string[];
   bucket_seconds: number;
   reference_min: number;
@@ -74,6 +84,37 @@ const label = (condition: string) => condition === "unknown" ? "未标注工况"
 const decimal = (n: number | null) => n == null ? "—" : n.toLocaleString("zh-CN", {
   maximumFractionDigits: 2,
 });
+
+export function AdaptiveThresholds({ rows, minimum }: { rows: Adaptive[]; minimum: number }) {
+  return (
+    <section className="space-y-2 border-t border-rule pt-3">
+      <h3 className="font-semibold">本机健康基线 · 自适应关注值</h3>
+      <p className="text-xs text-ink-muted">
+        仅使用本机同部件、同配置、同工况下标注为正常的参考窗口。请在历史回放中核对并标注。
+        建议值不超过当前配置上限，仅供复核，不会自动修改预警设置。
+      </p>
+      <div className="grid gap-3 md:grid-cols-3">
+        {rows.map(row => {
+          const [name, unit] = metrics[row.signal];
+          return (
+            <article key={row.signal} className="space-y-1 rounded-lg border border-rule p-3 text-sm">
+              <strong>{name}</strong>
+              <p className="text-xs text-ink-muted">{row.windows} 窗 · {row.samples} 个采样</p>
+              {row.baseline != null && <p>正常基线 {decimal(row.baseline)} {unit}</p>}
+              {row.limit != null && <p>配置上限 {decimal(row.limit)} {unit}</p>}
+              {row.suggested != null && <p>建议关注值 {decimal(row.suggested)} {unit}</p>}
+              {row.status === "capped" && <p>已受配置上限约束</p>}
+              {row.status === "unconfigured" && <p>未配置上限，仅展示正常基线</p>}
+              {row.status === "unknown_condition" && <p>缺少明确工况，请选择已标注工况</p>}
+              {row.status === "conflict" && <p>标注区间冲突，请核对历史标注</p>}
+              {row.status === "insufficient" && <p>还需 {minimum - row.windows} 个正常窗口</p>}
+            </article>
+          );
+        })}
+      </div>
+    </section>
+  );
+}
 
 function Comparison({ signal: s }: { signal: Signal }) {
   const [name, unit] = metrics[s.signal];
@@ -318,6 +359,7 @@ function Panel({ device }: { device: Device }) {
           <div className="grid gap-3 md:grid-cols-3">
             {r.signals.map(s => <Comparison key={s.signal} signal={s} />)}
           </div>
+          {r.adaptive && <AdaptiveThresholds rows={r.adaptive} minimum={r.reference_min} />}
           <LifeEstimate result={r} />
           <h3 className="font-semibold">建议复核事项</h3>
           {r.advice.length ? (

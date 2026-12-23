@@ -27,6 +27,7 @@ router = APIRouter(prefix="/v1/fleet", tags=["fleet"])
 
 class Review(BaseModel):
     model_config = ConfigDict(extra="forbid", str_strip_whitespace=True)
+    from_plan: StrictBool = False
     note: str = Field(min_length=1, max_length=300)
     event_id: str = Field(default="", max_length=80)
     alert_revision: int | None = None
@@ -118,7 +119,11 @@ def review(wid: str, tenant: str = Depends(require_tenant)):
 def open_ticket(wid: str, decision: Review, tenant: str = Depends(require_tenant)):
     with session_scope(tenant_id=tenant) as s:
         w = _warning(s, tenant, wid, lock=True)
-        get_device(s, tenant, w.device_id)
+        device = get_device(s, tenant, w.device_id)
+        if decision.from_plan:
+            from .fleet_planning import actionable
+            if not actionable(device, w, time.time()):
+                raise HTTPException(409, "预警已恢复、过期或配置已变更，请刷新维护建议")
         if w.details.get("order_id"):
             raise HTTPException(409, "预警已关联工单，请刷新查看")
         if decision.peak_event != w.details["peak_event"]:

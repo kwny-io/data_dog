@@ -32,6 +32,7 @@ from . import audit
 # 删除顺序：**子表在前、父表在后**（外键/悬挂行）。未列出的租户表会被自动补在后面，
 # 所以新增表默认也会被删（见模块 docstring：漏一张表就是合规事故）。
 _PURGE_ORDER: tuple[str, ...] = (
+    "fleet_schedules",
     "fleet_labels",
     "part_cycles",
     "fleet_assets",

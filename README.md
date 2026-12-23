@@ -44,7 +44,7 @@
 | **能交付** | FastAPI（存活/就绪分离）+ Dockerfile + compose（Caddy 自动 HTTPS）+ Helm chart（含 PrometheusRule） |
 | **测试全离线确定性** | `pytest -q` 本机全绿，fake provider，无需 API Key、不联网；真 PG / Redis 两腿由 CI 实测 |
 
-**规模**：源码 196 个 Python 文件 / 42473 行，测试 157 个文件 / 35676 行（157 个测试文件，全离线跑）；前端 `web/` 为 Next.js 15 控制台（119 个 TS/TSX 文件）；5 份正式事件 JSON Schema；46 个 `make` 命令（另有 `help`）。
+**规模**：源码 199 个 Python 文件 / 42907 行，测试 161 个文件 / 36181 行（161 个测试文件，全离线跑）；前端 `web/` 为 Next.js 15 控制台（126 个 TS/TSX 文件）；5 份正式事件 JSON Schema；46 个 `make` 命令（另有 `help`）。
 
 ---
 

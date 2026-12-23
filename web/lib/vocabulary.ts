@@ -247,6 +247,7 @@ function compose(s: string): string {
  * "joint_motor.rear_right_knee" → "右后膝关节电机"   (was: raw, fell through the old dict)
  */
 export function componentName(ref: string): string {
+  if (ref === "whole_device") return "整机";
   const [kindRaw, partRaw] = ref.split(".");
   const kind = kindRaw ? (COMPONENT_KIND_NAME[kindRaw] ?? compose(kindRaw)) : "";
   const part = partRaw

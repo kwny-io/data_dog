@@ -516,7 +516,7 @@ def list_feedback_with_report(session: Session, *, tenant_id: str
     feedback = q.all()
     refs = sorted({cid for _, _, report in feedback if report
                    for cid in report.candidate_refs or []})
-    triggered = set()
+    triggered: set[str] = set()
     for start in range(0, len(refs), 400):
         c = M.CandidateRow
         rules = session.query(c.candidate_id, c.rule_matches).filter(
@@ -557,6 +557,24 @@ def set_alert_state(session: Session, *, tenant_id: str, event_id: str,
 
 
 # ---------------------------------------------------------------- 遥测事件
+
+def save_fleet_telemetry(session: Session, events: list[Any], *, tenant_id: str) -> int:
+    """Batch a validated collector request without changing non-fleet storage paths."""
+    if len(events) < 2 or session.get_bind().dialect.name != "sqlite":
+        return save_telemetry(session, events, tenant_id=tenant_id)
+    # Already under the device write lock. Reuse the same conflict/update columns
+    # and execute one SQL template for the entire frame instead of compiling per motor.
+    stmt = _upsert_stmt(M.TelemetryEventRow, "sqlite")
+    now = M._now()
+    day = M.day_of(now)
+    rows = []
+    for event in events:
+        data = _as_dict(event)
+        rows.append(dict(_telemetry_values(data), event_id=data["event_id"],
+                         tenant_id=tenant_id, created_at=now, created_day=day))
+    session.connection().execute(stmt, rows)
+    return len(rows)
+
 
 def save_telemetry(session: Session, events: list[Any], *, tenant_id: str,
                    now: float | None = None) -> int:
@@ -1270,7 +1288,7 @@ def claim_due_delivery(session: Session, *, tenant_id: str, delivery_id: str,
                        now: float, status: str, error: str = "") -> bool:
     """An ack or another worker may have won since the system-wide scan."""
     d = M.AlertDeliveryRow
-    values = {"status": status}
+    values: dict[Any, str] = {"status": status}
     if error:
         values["last_error"] = error
     return bool(session.query(d).filter_by(tenant_id=tenant_id, delivery_id=delivery_id,

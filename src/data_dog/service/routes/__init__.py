@@ -6,10 +6,12 @@ from .changes import router as changes_router
 from .feedback import router as feedback_router
 from .fleet import router as fleet_router
 from .fleet_benchmarks import router as fleet_benchmarks_router
+from .fleet_cases import router as fleet_cases_router
 from .fleet_evaluation import router as fleet_evaluation_router
 from .fleet_lifecycle import router as fleet_lifecycle_router
 from .fleet_monitor import router as fleet_monitor_router
 from .fleet_operations import router as fleet_operations_router
+from .fleet_planning import router as fleet_planning_router
 from .fleet_prognostics import router as fleet_prognostics_router
 from .fleet_response import router as fleet_response_router
 from .fleet_setup import router as fleet_setup_router
@@ -32,5 +34,6 @@ def all_routers() -> list:
             feedback_router, fleet_router, fleet_setup_router, fleet_monitor_router,
             fleet_lifecycle_router, fleet_evaluation_router, fleet_prognostics_router,
             fleet_response_router, fleet_benchmarks_router, fleet_operations_router,
+            fleet_planning_router, fleet_cases_router,
             knowledge_router, changes_router, operators_router,
             forecast_router, notify_router, audit_router, keys_router, tenant_router]

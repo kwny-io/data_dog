@@ -67,6 +67,20 @@ class FleetDevice(Base):
     __table_args__ = (Index("ix_fleet_claim", "tenant_id", "channel", "enabled", "lease_until"),)
 
 
+class FleetSchedule(Base):
+    """One periodic maintenance rule per registered device and component."""
+    __tablename__ = "fleet_schedules"
+    tenant_id: Mapped[str] = mapped_column(String(80), primary_key=True)
+    device_id: Mapped[str] = mapped_column(String(80), primary_key=True)
+    component: Mapped[str] = mapped_column(String(120), primary_key=True)
+    due: Mapped[float] = mapped_column(Float)
+    interval_days: Mapped[int] = mapped_column(Integer)
+    lead_days: Mapped[int] = mapped_column(Integer)
+    enabled: Mapped[int] = mapped_column(Integer)
+    revision: Mapped[int] = mapped_column(Integer)
+    order_id: Mapped[str] = mapped_column(String(40), default="")
+
+
 class FleetAsset(Base):
     __tablename__ = "fleet_assets"
     tenant_id: Mapped[str] = mapped_column(String(80), primary_key=True)

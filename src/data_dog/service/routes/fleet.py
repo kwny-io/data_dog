@@ -2,21 +2,23 @@
 from __future__ import annotations
 
 import json
+import sqlite3
+import threading
 import time
 import uuid
 from typing import Any, Literal
 
 from fastapi import APIRouter, Depends, HTTPException, Query
 from pydantic import BaseModel, ConfigDict, Field
-from sqlalchemy import and_, func
-from sqlalchemy.exc import IntegrityError
+from sqlalchemy import and_, case, func, or_
+from sqlalchemy.exc import IntegrityError, OperationalError
 from sqlalchemy.orm import Session
 
 from ...alerting.outbox import make_device_ref
 from ...data_plane.candidate import _parse_time
 from ...maintenance import condition, lifetime
 from ...storage import repository as repo
-from ...storage.db import session_scope
+from ...storage.db import get_engine, session_scope
 from ...storage.models import FleetDevice, FleetNode, FleetWarning, TelemetryEventRow, WorkOrderRow
 from ..deps import require_tenant, require_tenant_and_device
 from ..fleet import Profile, describe, device_key, get_device, history, ingest, register
@@ -49,7 +51,10 @@ class Change(BaseModel):
     action: Literal["assign", "repair", "pass", "return"]
     owner: str = Field(default="", max_length=80)
     note: str = Field(min_length=1, max_length=2000)
-    failure_hours: float | None = Field(default=None, gt=0, le=1e7)
+    failure_hours: float | None = Field(default=None, gt=0, le=1e7, strict=True)
+    interval_hours: float | None = Field(default=None, gt=0, le=1e7, strict=True)
+    repair_minutes: int | None = Field(default=None, gt=0, le=10_000_000, strict=True)
+    repair_cost_fen: int | None = Field(default=None, ge=0, le=1_000_000_000, strict=True)
 
 
 @router.get("/overview")
@@ -113,11 +118,31 @@ def discover(tenant: str = Depends(require_tenant)):
                                       if key not in known]}
 
 
+# SQLite has a single writer. Queue simultaneous requests before opening a
+# transaction so they do not race for a pooled connection and the file lock.
+_sqlite_writer = threading.Lock()
+
+
 @router.post("/collect")
 def collect(payload: Upload, auth: dict[str, Any] = Depends(require_tenant_and_device)):
     tenant = auth["tenant_id"]
-    with session_scope(tenant_id=tenant) as s:
-        return ingest(s, tenant, auth["device_sn"], payload.events, auth=auth)
+    local = get_engine().dialect.name == "sqlite"
+    busy = HTTPException(503, "采集库写入繁忙，请按原事件编号重试", headers={"Retry-After": "1"})
+    if local and not _sqlite_writer.acquire(timeout=15):
+        raise busy
+    try:
+        with session_scope(tenant_id=tenant) as s:
+            return ingest(s, tenant, auth["device_sn"], payload.events, auth=auth)
+    except OperationalError as exc:
+        if local and isinstance(exc.orig, sqlite3.OperationalError) and (
+            getattr(exc.orig, "sqlite_errorcode", 0) & 255 in (5, 6)
+            or str(exc.orig) == "database is locked"
+        ):
+            raise busy from exc
+        raise
+    finally:
+        if local:
+            _sqlite_writer.release()
 
 
 @router.get("/nodes")
@@ -173,7 +198,7 @@ def _public(o: WorkOrderRow) -> dict[str, Any]:
             "updated": o.updated}
 
 
-def _create(s: Session, tenant: str, order: Order) -> WorkOrderRow:
+def _create(s: Session, tenant: str, order: Order, *, reuse: bool = True) -> WorkOrderRow:
     active = s.query(WorkOrderRow).filter_by(tenant_id=tenant, event_id=order.event_id).filter(
         WorkOrderRow.state != "closed")
     # Legacy device refs may resolve to an inventory ID after registration.
@@ -181,6 +206,8 @@ def _create(s: Session, tenant: str, order: Order) -> WorkOrderRow:
         active = active.filter_by(device_id=order.device_id, component=order.component)
     pending = active.first()
     if pending:
+        if not reuse:
+            raise HTTPException(409, "此部件已有工单，请刷新")
         return pending
     now = time.time()
     row = WorkOrderRow(tenant_id=tenant, order_id=uuid.uuid4().hex, device_id=order.device_id,
@@ -259,11 +286,19 @@ def transition(oid: str, change: Change, tenant: str = Depends(require_tenant)):
             if not change.owner:
                 raise HTTPException(422, "请指定负责人")
             info["owner"] = change.owner
+        measurements = change.model_dump(include={
+            "failure_hours", "interval_hours", "repair_minutes", "repair_cost_fen",
+        })
         if change.action == "repair":
-            info["failure_hours"] = change.failure_hours
+            # Each repair submission is a complete replacement, including unknowns.
+            info.update(measurements)
+        elif any(value is not None for value in measurements.values()):
+            raise HTTPException(422, "仅提交维修记录时可填写费用和工时")
         now = time.time()
-        info["history"] = [*info["history"], {"at": now, "action": change.action,
-                                               "note": change.note, "owner": info["owner"]}]
+        entry = {"at": now, "action": change.action, "note": change.note, "owner": info["owner"]}
+        if change.action == "repair":
+            entry.update(measurements)
+        info["history"] = [*info["history"], entry]
         # Match the lock order used by warning review and dispatch.
         alert = lock_alert(s, tenant, o.event_id) if o.event_id and state == "closed" else None
         updated = s.query(WorkOrderRow).filter_by(
@@ -304,3 +339,23 @@ def remaining(key: str, component: str, age: float = Query(ge=0, le=1e7),
             .order_by(WorkOrderRow.updated))
         cycles = [float(info["failure_hours"]) for info, in q if info.get("failure_hours")]
     return {"ok": True, **lifetime(cycles, age)}
+
+
+@router.get("/maintenance/stats")
+def repair_stats(source: Literal["simulation", "live"], tenant: str = Depends(require_tenant)):
+    """Only closed orders linked to registered devices contribute to these measures."""
+    w, d = WorkOrderRow, FleetDevice
+    cost = w.details["repair_cost_fen"].as_integer()
+    interval = w.details["interval_hours"].as_float()
+    failure = or_(interval > 0, w.details["failure_hours"].as_float() > 0)
+    minutes = case((failure, w.details["repair_minutes"].as_integer()))
+    with session_scope(tenant_id=tenant) as s:
+        result = (s.query(
+            func.count(w.order_id).label("closed"),
+            func.count(cost).label("priced"), func.sum(cost).label("total_fen"),
+            func.count(case((failure, 1))).label("failures"),
+            func.count(minutes).label("timed"), func.avg(minutes).label("mttr_minutes"),
+            func.count(interval).label("intervals"), func.avg(interval).label("mtbf_hours"),
+        ).select_from(w).join(d, and_(d.tenant_id == w.tenant_id, d.device_id == w.device_id))
+            .filter(w.tenant_id == tenant, d.source == source, w.state == "closed").one())
+        return {"ok": True, "source": source, **result._mapping}

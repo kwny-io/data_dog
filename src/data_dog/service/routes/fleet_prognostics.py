@@ -25,6 +25,7 @@ from ...storage.db import session_scope
 from ...storage.models import FleetDevice, PartCycle, TelemetryEventRow
 from ..deps import require_tenant
 from ..fleet import get_device
+from ..fleet_adaptive import adaptive_limits
 from ..fleet_axes import resolve_axis
 from ..fleet_monitor import CLOCK_TOLERANCE, FRESH_SECONDS
 
@@ -224,6 +225,7 @@ def prognosis(key: str, tenant: str = Depends(require_tenant),
                 "installed": current.installed if current else None,
                 "meter_recorded": current.details.get("last_at", current.updated) if current else None,
                 "life": life, "signals": signals, "advice": advice,
+                "adaptive": adaptive_limits(s, device, part, samples, limits, labelled),
                 "bucket_seconds": BUCKET_S, "reference_min": REFERENCE_MIN,
                 "recent_min": RECENT, "lookback": LOOKBACK,
             },

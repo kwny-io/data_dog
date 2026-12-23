@@ -225,7 +225,7 @@ def ingest(s: Session, tenant: str, key: str, events: list[dict[str, Any]], *,
         tag_axes(result.normalized)
     except ValueError as exc:
         raise HTTPException(422, "同一采样帧中的关节命名冲突，请核对设备协议") from exc
-    repo.save_telemetry(s, result.normalized, tenant_id=tenant)
+    repo.save_fleet_telemetry(s, result.normalized, tenant_id=tenant)
     repo.save_candidates(s, result.candidates, tenant_id=tenant)
     counters = record(s, row, result.normalized, now, replayed)
     return {"ok": True, "accepted": len(fresh), "duplicates": len(existing),
