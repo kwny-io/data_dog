@@ -24,7 +24,7 @@ from __future__ import annotations
 
 import time
 
-from fastapi import FastAPI, Request
+from fastapi import Depends, FastAPI, Request
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
 
@@ -38,7 +38,7 @@ from ..state import get_state_store
 from ..storage import migrations
 from ..storage.db import reset_tenant_context, set_tenant_context
 from . import admin_access
-from .deps import _api_key_ok, _error_body, _extract_api_key
+from .deps import _api_key_ok, _error_body, _extract_api_key, require_tenant
 from .partition_maintenance import ensure_if_enabled as _ensure_partitions_if_enabled
 from .routes import all_routers
 from .runtime import (
@@ -399,8 +399,11 @@ def create_app() -> FastAPI:
     app.middleware("http")(_api_key_guard)
 
     # -------------------------------------------------- 路由（按域装配）
-    for router in [*all_routers(), *admin_access.site_routers()]:
+    for router in all_routers():
         app.include_router(router)
+    # Site sessions and role checks in site_guard supplement the tenant boundary.
+    for router in admin_access.site_routers():
+        app.include_router(router, dependencies=[Depends(require_tenant)])
     return app
 
 

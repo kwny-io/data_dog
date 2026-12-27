@@ -5,7 +5,7 @@ from datetime import datetime, timedelta, timezone
 
 import pytest
 
-from data_dog.service import fleet_monitor
+from data_dog.fleet import monitor as fleet_monitor
 from data_dog.trial_detection import analyze_detection
 
 START = datetime(2026, 1, 1, tzinfo=timezone.utc)

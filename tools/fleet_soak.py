@@ -56,7 +56,7 @@ def _batches(seconds: int, per_frame: bool) -> Iterator[list[dict[str, Any]]]:
 
 
 def _submit(sessions: Any, key: str, batch: list[dict[str, Any]]) -> dict[str, Any]:
-    from data_dog.service.fleet import ingest
+    from data_dog.fleet.operations import ingest
 
     with sessions.begin() as session:
         result = ingest(session, _TENANT, key, batch, auth={"tenant_id": _TENANT, "device_sn": key})
@@ -121,7 +121,7 @@ def _wait_until(deadline: float) -> None:
 
 
 def _exercise(url: str, report: dict[str, Any]) -> None:
-    from data_dog.service.fleet import Profile, register
+    from data_dog.fleet.operations import Profile, register
 
     seconds = report["simulated_seconds"]
     realtime = report["mode"] == "realtime"

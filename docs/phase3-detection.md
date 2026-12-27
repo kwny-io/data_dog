@@ -4,7 +4,7 @@
 
 ## 复用的规则
 
-采用[监测中心](fleet-monitor.md)的 `data_dog.service.fleet_monitor.record` 和设备档案 `Profile.temperature` 默认值，当前为 95 °C。只启用 `joint_motor.front_left_knee` 的温度通道。规则在温度达到或超过阈值时即可报紧急告警，持续越线无需再等待若干帧。单次尖峰也可能触发。阈值用于本次流程验证，仍需现场标定。
+仿真与[监测中心](fleet-monitor.md)共用 `data_dog.fleet.monitor` 模块的 `record()` 函数，使用设备档案 `Profile.temperature` 的默认值，当前为 95 °C。只启用 `joint_motor.front_left_knee` 的温度通道。规则在温度达到或超过阈值时即可报紧急告警，持续越线无需再等待若干帧。单次尖峰也可能触发。阈值用于本次流程验证，仍需现场标定。
 
 1. 从 `payload_inline` 读取目标关节的实测温度，不补电流，不插值。跳过错误载荷、无效温度和缺少时区或无法解析的采样时间。相同事件编号保留首条有效记录，再按 UTC 事件时间排序。
 2. 每次分析新建隔离的内存 SQLite，仅建立监测状态、分钟汇总、预警三张表。按仿真文件回放方式逐帧调用监测器，读到目标关节第一条处于 `active` 的 `urgent` 温度告警即停止告警回放。提前关注 `watch` 不算过热。退出时释放内存库，不使用业务库、采集队列、外部 AI 或消息投递。

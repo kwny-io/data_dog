@@ -25,7 +25,7 @@
 
 | 范围 | 字段及校验 |
 | --- | --- |
-| 版本与来源 | `schema` 为 `data_dog.single_trial.v1`，`source` 为 `simulation`。`serial` 为 1 至 80 个字母、数字、点、下划线或连字符 |
+| 版本与来源 | `schema` 为字符串 `"data_dog.single_trial.v1"`，`source` 为 `"simulation"`。`serial` 为 1 至 80 个字母、数字、点、下划线或连字符 |
 | 演练配置 | `seconds`、`hz` 是正数。`ok` 是布尔值，等于四个场景和连续写入的 `ok` 全部为真 |
 | 场景集合 | `cases` 仅含 `nominal`、`offset`、`gap`、`hot` 各一次，显示顺序固定 |
 | 单个场景 | `frames`、`expected`、`unique`、`missing`、`duplicates`、`clock_errors`、`calibration_outliers` 为计数。预期数大于零，去重数加缺测数等于预期数。`coverage` 为 0 至 1 的比例，与去重数除以预期数的差不超过 0.0001 |

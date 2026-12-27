@@ -16,12 +16,12 @@ from typing import Any
 
 from fastapi import HTTPException
 
+from .fleet.operations import claim, describe, heartbeat, ingest
 from .fleet_handoff import Handoff
 from .fleet_mirror import FleetMirror
 from .fleet_release import release_info
 from .fleet_spool import FleetSpool, Pending
 from .go2_sim.dds_bridge import _SLOT_OF_JOINT
-from .service.fleet import claim, describe, heartbeat, ingest
 from .storage.db import session_scope
 from .storage.models import FleetDevice
 from .stream.base import QueueSource, StreamMessage

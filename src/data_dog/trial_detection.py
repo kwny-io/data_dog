@@ -10,8 +10,8 @@ from sqlalchemy import create_engine, select
 from sqlalchemy.orm import Session
 
 from .data_plane.events import NormalizedTelemetryEvent
-from .service import fleet_monitor
-from .service.fleet import Profile, device_key
+from .fleet import monitor as fleet_monitor
+from .fleet.operations import Profile, device_key
 from .storage.db import Base
 from .storage.models import FleetDevice, FleetMinute, FleetMonitor, FleetWarning
 

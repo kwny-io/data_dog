@@ -124,6 +124,26 @@ ROUTES = (
     ("GET", "/v1/keys"),
     ("GET", "/v1/tenant/export"),
     ("POST", "/v1/tenant/purge"),
+    ("GET", "/v1/admin/session"),
+    ("POST", "/v1/admin/login"),
+    ("POST", "/v1/admin/logout"),
+    ("GET", "/v1/admin/users"),
+    ("POST", "/v1/admin/users"),
+    ("PUT", "/v1/admin/users/{username}"),
+    ("POST", "/v1/admin/users/{username}/password"),
+    ("POST", "/v1/admin/users/{username}/revoke"),
+    ("GET", "/v1/admin/settings"),
+    ("PUT", "/v1/admin/settings"),
+    ("GET", "/v1/admin/operations"),
+    ("GET", "/v1/admin/data"),
+    ("POST", "/v1/admin/data/backups"),
+    ("POST", "/v1/admin/data/backups/{backup_id}/verify"),
+    ("POST", "/v1/admin/data/backups/{backup_id}/drill"),
+    ("POST", "/v1/admin/data/cleanup/preview"),
+    ("POST", "/v1/admin/data/cleanup"),
+    ("GET", "/v1/admin/audit"),
+    ("GET", "/v1/admin/reports"),
+    ("GET", "/v1/admin/versions"),
 )
 
 AUTH_DEPS = {require_tenant, require_tenant_and_device, require_ops_token,
@@ -142,6 +162,12 @@ def _api_routes() -> list[APIRoute]:
     for r in create_app().routes:
         if isinstance(r, APIRoute):
             out.append(r)
+            continue
+        # FastAPI 0.141+ keeps dependencies added by include_router on the
+        # effective route. The source APIRouter alone omits those checks.
+        effective = getattr(r, "effective_route_contexts", None)
+        if callable(effective):
+            out.extend(ctx for ctx in effective() if isinstance(ctx.original_route, APIRoute))
             continue
         for attr in ("router", "original_router"):
             inner = getattr(r, attr, None)

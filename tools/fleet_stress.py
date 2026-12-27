@@ -84,7 +84,7 @@ def _sandbox(directory: Path, burst: int) -> Iterator[str]:
 def _local_sessions(url: str) -> Iterator[Any]:
     from sqlalchemy.orm import sessionmaker
 
-    from data_dog.service import runtime
+    from data_dog import plane_runtime as runtime
     from data_dog.state import factory
     from data_dog.state.memory import InMemoryStateStore
     from data_dog.storage import db
@@ -151,7 +151,7 @@ def _p95_ms(durations_ns: list[int]) -> float:
 
 
 def _send(sessions: Any, devices: dict[str, str], seconds: int, hz: int) -> dict[str, Any]:
-    from data_dog.service.fleet import ingest
+    from data_dog.fleet.operations import ingest
 
     accepted = duplicates = 0
     durations = []
@@ -180,7 +180,7 @@ def _send(sessions: Any, devices: dict[str, str], seconds: int, hz: int) -> dict
 
 
 def _measure(sessions: Any, args: argparse.Namespace) -> dict[str, Any]:
-    from data_dog.service.fleet import Profile, register
+    from data_dog.fleet.operations import Profile, register
 
     devices = {}
     with sessions.begin() as session:

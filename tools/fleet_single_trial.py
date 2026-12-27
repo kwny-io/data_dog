@@ -23,7 +23,7 @@ def verify_ingestion(case: dict, url: str) -> None:
     """Exercise the service with the actual generated frames, including a retry."""
     from fleet_stress import _local_sessions
 
-    from data_dog.service.fleet import Profile, ingest, register
+    from data_dog.fleet.operations import Profile, ingest, register
     from data_dog.storage.models import TelemetryEventRow
 
     events = case["events"]

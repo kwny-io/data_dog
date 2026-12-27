@@ -31,13 +31,30 @@ class _Parser(argparse.ArgumentParser):
 
 
 @contextmanager
+def _drill_environment(**overrides):
+    # Clearing all of os.environ drops empty values such as GIT_CONFIG_VALUE_0
+    # from the native Windows environment inherited by later subprocesses.
+    prefixes = ("DD_", "DATA_DOG_")
+    saved = {k: v for k, v in os.environ.items() if k.startswith(prefixes)}
+    try:
+        for key in saved:
+            del os.environ[key]
+        os.environ.update(overrides)
+        yield
+    finally:
+        for key in tuple(os.environ):
+            if key.startswith(prefixes):
+                del os.environ[key]
+        os.environ.update(saved)
+
+
+@contextmanager
 def _sandbox(burst):
     # Set configuration before even importing the application. Ignore any external
     # databases, mirrors, handoff sources, signing configuration and live brokers.
     with TemporaryDirectory(prefix="fleet-drill-") as directory:
         root = Path(directory).resolve()
-        env = {k: v for k, v in os.environ.items() if not k.startswith(("DD_", "DATA_DOG_"))}
-        env.update(
+        with _drill_environment(
             DD_DATABASE_URL=f"sqlite:///{(root / 'telemetry.db').as_posix()}",
             DD_DATA_DIR=str(root),
             DD_FLEET_SPOOL_DIR=str(root / "queues"),
@@ -46,8 +63,7 @@ def _sandbox(burst):
             DD_RATE_BACKEND="memory",
             DD_RATE_BURST=str(burst),
             DD_INVESTIGATE_ASYNC="0",
-        )
-        with patch.dict(os.environ, env, clear=True):
+        ):
             from data_dog.state import factory
             from data_dog.storage import db
 
@@ -57,7 +73,7 @@ def _sandbox(burst):
                 patch.multiple(factory, _state=None, _rate=None),
             ):
                 try:
-                    from data_dog.service import runtime
+                    from data_dog import plane_runtime as runtime
 
                     db.init_db()
                     with patch.object(runtime, "_state", runtime.ServiceState()):
@@ -69,8 +85,8 @@ def _sandbox(burst):
 
 @contextmanager
 def _collector(keys, generation, totals):
+    from data_dog.fleet.operations import claim
     from data_dog.fleet_worker import Collector
-    from data_dog.service.fleet import claim
     from data_dog.storage.db import session_scope
     from data_dog.storage.models import FleetDevice
     from data_dog.stream.base import QueueSource
@@ -114,7 +130,7 @@ def _push(worker, start, sequence):
 
 
 def _readback(keys, frames):
-    from data_dog.service.fleet_monitor import LEGS
+    from data_dog.fleet.monitor import LEGS
     from data_dog.storage.db import session_scope
     from data_dog.storage.models import TelemetryEventRow as Row
 
@@ -152,7 +168,7 @@ def _readback(keys, frames):
 
 
 def _drill(devices, seconds):
-    from data_dog.service.fleet import Profile, claim, register
+    from data_dog.fleet.operations import Profile, claim, register
     from data_dog.storage.db import reset_engine, session_scope
     from data_dog.storage.models import TelemetryEventRow
 

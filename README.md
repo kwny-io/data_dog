@@ -44,7 +44,7 @@
 | **能交付** | FastAPI（存活/就绪分离）+ Dockerfile + compose（Caddy 自动 HTTPS）+ Helm chart（含 PrometheusRule） |
 | **测试全离线确定性** | `pytest -q` 本机全绿，fake provider，无需 API Key、不联网；真 PG / Redis 两腿由 CI 实测 |
 
-**规模**：源码 218 个 Python 文件 / 45960 行，测试 193 个文件 / 41544 行（193 个测试文件，全离线跑）；前端 `web/` 为 Next.js 15 控制台（174 个 TS/TSX 文件）；5 份正式事件 JSON Schema；46 个 `make` 命令（另有 `help`）。
+**规模**：源码 223 个 Python 文件 / 46047 行，测试 193 个文件 / 41588 行（193 个测试文件，全离线跑）；前端 `web/` 为 Next.js 15 控制台（174 个 TS/TSX 文件）；5 份正式事件 JSON Schema；46 个 `make` 命令（另有 `help`）。
 
 ---
 
@@ -70,7 +70,7 @@ Windows 上可双击根目录的 [启动台.cmd](启动台.cmd)，打开[本地�
 
 单站点需要分配账号时，请先阅读[管理中心使用说明](docs/admin-integration.md)，再双击 [admin-setup.cmd](admin-setup.cmd) 创建首个管理员。启用后，业务 API 也需要本站会话。已有外部采集端或工单身份代理的部署请先核对接入方式。
 
-启动台仅监听本机，关闭标签页后服务继续运行。默认使用 `tenant-demo`、本地 `data_dog.db`、离线调查和每秒 2 帧的仿真画面。后端不自动迁移数据库。由启动台启动的服务日志保存在 `.dev-logs/launcher-*.log`。下面的 `make dev` 命令另行管理整套服务。
+启动台仅监听本机，关闭标签页后服务继续运行。默认使用 `tenant-demo`、本地数据库 `./data_dog.db`、离线调查和每秒 2 帧的仿真画面。后端不自动迁移数据库。由启动台启动的服务日志保存在 `.dev-logs/launcher-*.log`。下面的 `make dev` 命令另行管理整套服务。
 
 ```bash
 make dev          # 后端 + 仿真控制台 + 前端，后台守护，命令立刻返回

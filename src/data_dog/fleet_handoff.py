@@ -9,8 +9,8 @@ from contextlib import closing
 from pathlib import Path
 from typing import Any
 
+from .fleet.operations import LEASE_SECONDS
 from .fleet_spool import FleetSpool, _directory, _scope
-from .service.fleet import LEASE_SECONDS
 from .storage.db import session_scope
 from .storage.models import FleetDevice, FleetNode
 

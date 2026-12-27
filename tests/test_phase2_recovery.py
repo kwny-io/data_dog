@@ -34,6 +34,24 @@ def drill(tmp_path, monkeypatch):
     assert not list(tmp_path.iterdir())
 
 
+def test_drill_environment_leaves_unrelated_keys_untouched(drill, monkeypatch):
+    monkeypatch.setenv("UNRELATED_EMPTY_OPTION", "")
+    original = os.unsetenv
+    removed = []
+
+    def record(key):
+        removed.append(os.fsdecode(key))
+        original(key)
+
+    monkeypatch.setattr(os, "unsetenv", record)
+    with pytest.raises(RuntimeError), drill._drill_environment(DD_DATABASE_URL="local"):
+        assert os.environ["DD_DATABASE_URL"] == "local"
+        assert "DD_FLEET_HANDOFF_DIR" not in os.environ
+        raise RuntimeError("interrupted drill")
+    assert "UNRELATED_EMPTY_OPTION" not in removed
+    assert "DD_FLEET_HANDOFF_DIR" in os.environ
+
+
 def invoke(drill, capsys, *args, code=0):
     assert drill.main([*args, "--json"]) == code
     return json.loads(capsys.readouterr().out)

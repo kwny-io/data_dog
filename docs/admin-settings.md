@@ -14,7 +14,7 @@
 ## 部署与接线
 
 - 运维人员设置本站专用的绝对可写目录 `DD_ADMIN_DIR` 和站点 `DD_ADMIN_TENANT`。缺少任一项或使用相对目录时管理设置接口关闭。仅允许本站 `admin`，身份来自统一管理中间件写入的 `request.state.admin`。
-- 登记 `data_dog.service.routes.admin_settings.router`。各 API 进程在部署环境加载后、开始处理调查前调用 `data_dog.service.admin_settings.apply_saved_settings()`。监控刷新间隔通过同模块的 `get_refresh_seconds()` 动态读取。多进程部署须重启全部 API 进程，页面只反映本次响应进程的状态。
+- 登记 `data_dog.service.routes.admin_settings` 模块中的 `router`。各 API 进程在部署环境加载后、开始处理调查前调用 `data_dog.service.admin_settings.apply_saved_settings()`。监控刷新间隔通过同模块的 `get_refresh_seconds()` 动态读取。多进程部署须重启全部 API 进程，页面只反映本次响应进程的状态。
 - 非空的 `DD_LLM_MODEL` 或旧别名 `DATA_DOG_MODEL`、`DD_INVESTIGATE_TIMEOUT_S`、`DD_INVESTIGATE_MAX_STEPS` 优先于保存值。启动钩子只补充进程环境，不读写用户的 `.env`。没有设置文件时保持原状。文件损坏时启动跳过该文件，监控刷新回退到 15 秒，管理读写返回 503，需运维人员先检查文件。
 - 设置文件为 `DD_ADMIN_DIR/settings.json`。目录须由服务帐号独占，使用支持文件锁与同目录原子替换的本地文件系统。锁文件 `.settings.lock` 可长期存在。写入时先在锁内核对版本，再将临时文件刷盘并替换。禁止将同一目录复用于其他站点。
 
