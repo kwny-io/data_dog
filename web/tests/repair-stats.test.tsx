@@ -37,6 +37,11 @@ it("submits exact integer fen and distinguishes uptime from repair time", async 
   expect(screen.getByRole("button", { name: "提交复检" })).toBeDisabled();
   await user.clear(cost);
   await user.type(cost, "16.29");
+  await user.click(screen.getByRole("button", { name: "维护审批" }));
+  expect(screen.queryByRole("button", { name: "提交复检" })).toBeNull();
+  await user.click(screen.getByRole("button", { name: "全部工单" }));
+  expect(screen.getByPlaceholderText("维修措施与更换记录")).toHaveValue("repair");
+  expect(screen.getByLabelText("维修总费用（元）")).toHaveValue("16.29");
   await user.type(screen.getByLabelText("实际维修用时（分钟）"), "24");
   await user.type(screen.getByLabelText("距上次故障运行小时数"), "64.5");
   await user.click(screen.getByRole("button", { name: "提交复检" }));

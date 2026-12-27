@@ -1,0 +1,405 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>服务启动台 · Data Dog</title>
+<link rel="icon" href="data:,">
+<style>
+*{box-sizing:border-box}
+:root{color-scheme:light;--ink:#16233e;--muted:#59677e;--blue:#245bda}
+body{margin:0;color:var(--ink);background:#f4f7fc;font:15px/1.6 "Segoe UI","Microsoft YaHei UI",sans-serif}
+header{background:white;border-bottom:1px solid #dfe5ef}
+.wrap{width:min(1110px,91%);margin:auto}
+nav,.brand,.row,.tag,button,.action,footer,.note{display:flex;align-items:center}
+nav,.row,footer{justify-content:space-between}
+nav{height:74px}
+.brand{gap:12px;font:bold 21px "Segoe UI",sans-serif;letter-spacing:-.8px}
+.brand svg{width:37px;height:37px}
+.brand small{font:14px "Microsoft YaHei UI",sans-serif;color:var(--muted);letter-spacing:1px;border-left:1px solid #dae1ea;padding-left:18px;margin-left:6px}
+.mono{font:13px Consolas,monospace;color:var(--muted)}
+h1,h2,p{margin:0}
+main{padding:clamp(44px,9vh,100px) 0 36px}
+h1{font-size:32px;font-weight:650;letter-spacing:.03em}
+.intro{margin:6px 0 27px;color:var(--muted)}
+button,.action{cursor:pointer;gap:8px;border:0;justify-content:center;text-decoration:none;font:inherit;transition:background .18s,box-shadow .18s}
+button:focus-visible,a:focus-visible{outline:3px solid #729afa;outline-offset:4px}
+#refresh{border:1px solid #d9e0ea;background:#fff;border-radius:10px;padding:8px 15px;color:#354563;font-size:14px}
+#refresh:hover{background:#eff3fb}
+.icon{width:17px;height:17px;fill:none;stroke:currentColor;stroke-width:1.8;stroke-linecap:round;stroke-linejoin:round}
+.grid{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:22px}
+article{background:white;box-shadow:0 6px 18px #1c3a6907,0 2px 4px #1c3a6904;border:1px solid #dce4ef;border-radius:20px;padding:22px 23px 24px;display:flex;flex-direction:column;--accent:#295dd8;--tint:#e7efff;--shade:#9dbaff}
+#api{--accent:#027c78;--tint:#dbf6f3;--shade:#83d7ca}
+#sim{--accent:#b94c16;--tint:#fff0df;--shade:#ffb67a}
+.tag{font-size:13px;color:#56657a;background:#f0f3f8;border-radius:15px;padding:3px 11px;gap:7px;font-weight:500}
+.tag:before{content:"";width:7px;height:7px;background:currentColor;border-radius:50%}
+[data-state="ready"] .tag{color:#087550;background:#e5f8ef}
+[data-state="starting"] .tag{color:var(--blue);background:#ecf2ff}
+[data-state="failed"] .tag,[data-state="busy"] .tag,[data-state="unready"] .tag,[data-state="slow"] .tag,[data-state="lost"] .tag{color:#a43c13;background:#ffefdf}
+.art{width:100%;height:166px;margin:6px auto 10px;color:var(--accent);stroke-linecap:round;stroke-linejoin:round;stroke:currentColor;stroke-width:2}
+.soft{fill:var(--tint)}.deep{fill:var(--shade)}
+h2{font-size:22px;letter-spacing:.02em}
+.desc{font-size:14px;line-height:1.75;color:var(--muted);margin:6px 0 22px}
+.detail{font-size:13px;overflow-wrap:anywhere;color:#a43c13;margin-bottom:12px}
+.detail:empty{display:none}
+.action{color:#fff;background:var(--accent);border-radius:10px;width:100%;height:46px;font-size:15px;font-weight:600;margin-top:auto}
+.action:hover{box-shadow:0 4px 12px #18274622;filter:brightness(.94)}
+.action:disabled{background:#edf1f7;color:#60728b;cursor:default;box-shadow:none;filter:none}
+.note{gap:9px;color:#4e607c;font-size:14px;margin-top:24px;align-items:flex-start}
+.note svg{flex-shrink:0;margin-top:3px}
+.drill{margin-top:20px;padding:19px 22px;border:1px solid #dce4ef;border-radius:16px;background:white;font-size:14px}
+.drill-head,.drill-actions,.drill-result{display:flex;align-items:center;gap:10px;flex-wrap:wrap}
+.drill-head,.drill-result{justify-content:space-between}
+.drill h2{font-size:17px}
+.trial-head{border-top:1px solid #e6edf6;padding-top:13px;margin-top:12px}
+.drill button[data-drill="trial"]{background:#eef4ff;border-color:#c0d4ff;color:#174db9}
+.drill button[data-drill="trial"]:hover{background:#e1edff}
+.drill p{color:var(--muted);margin:4px 0}
+.drill select,.drill button{border:1px solid #c9d8ee;background:white;color:#214b9f;border-radius:9px;padding:8px 13px;font:inherit}
+.drill button:hover{background:#f2f6ff}
+.drill :disabled{opacity:.6;cursor:wait}
+.drill select{color:var(--ink);padding-inline:9px}
+.drill-result{margin-top:12px;padding-top:12px;border-top:1px solid #e6edf6;font-variant-numeric:tabular-nums}
+.drill-result[data-state="passed"] strong{color:#087550}
+.drill-result[data-state="failed"] strong{color:#a43c13}
+.drill-result p{overflow-wrap:anywhere}
+.workspace{margin:0 0 20px}
+.workspace #start-workspace{background:#245bda;color:white;border-color:#245bda}
+.workspace ul{list-style:none;padding:0;margin:8px 0 0;line-height:1.8}
+.workspace li[data-failed="true"]{color:#a43c13}
+footer{border-top:1px solid #dde4ef;margin-top:44px;padding-top:20px;gap:16px;color:#62728a;font-size:13px}
+[hidden]{display:none!important}
+@media(max-width:920px){.grid{gap:12px}article{padding:17px}.art{height:145px}.mono{font-size:12px}}
+@media(max-width:760px){.wrap{width:min(91%,480px)}.grid{grid-template-columns:1fr;gap:18px}nav{height:64px}.brand small{display:none}main{padding-top:28px}h1{font-size:26px}.intro{margin-bottom:19px;font-size:14px}article{padding:20px 22px}.art{height:128px;margin:0 auto}footer{flex-wrap:wrap;margin-top:28px;gap:5px}#refresh{padding:6px 10px}}
+</style>
+</head>
+<body>
+<svg width="0" height="0" style="position:absolute" aria-hidden="true">
+<defs>
+ <pattern id="dots" width="11" height="11" patternUnits="userSpaceOnUse"><circle cx="5" cy="5" r="1" fill="currentColor" opacity=".19" stroke="none"/></pattern>
+ <g id="scene" stroke="none"><rect x="14" y="15" width="252" height="126" fill="url(#dots)"/><ellipse cx="140" cy="137" rx="92" ry="9" class="soft"/></g>
+ <g id="rack">
+   <path class="soft" d="M64 56l40-21h111l-40 21z"/>
+   <path class="deep" d="M175 56l40-21v25l-40 21z"/>
+   <rect x="64" y="56" width="111" height="25" rx="4" fill="white"/>
+   <path d="M76 68h24m5 0h7m73-11v9m6-12v9m6-12v9"/>
+   <circle cx="161" cy="68" r="3" fill="currentColor"/><circle cx="149" cy="68" r="3" class="deep"/>
+ </g>
+ <symbol id="arrow" viewBox="0 0 20 20"><path d="M5 15 15 5M5 5h10v10"/></symbol>
+ <symbol id="play" viewBox="0 0 20 20"><path d="M5 3v14l12-7z" fill="currentColor"/></symbol>
+ <symbol id="refresh-icon" viewBox="0 0 20 20"><path d="M17 4v5h-5M3 16v-5h5M17 9A7 7 0 0 0 4 6m-1 5a7 7 0 0 0 13 3"/></symbol>
+</defs>
+</svg>
+<header><nav class="wrap" aria-label="本机环境">
+<div class="brand"><svg viewBox="0 0 40 40" aria-hidden="true"><rect width="40" height="40" rx="12" fill="#245bda"/><path d="M6 21h7l4-11 6 20 4-9h7" stroke="white" fill="none" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"/></svg>Data Dog<small>本地工作台</small></div>
+<span class="mono">127.0.0.1</span></nav></header>
+<main class="wrap">
+<div class="row"><h1>服务启动台</h1><button id="refresh"><svg class="icon"><use href="#refresh-icon"/></svg>刷新状态</button></div>
+<p class="intro" id="summary" aria-live="polite">正在检查本机服务…</p>
+<section class="drill workspace" aria-labelledby="workspace-title">
+  <div class="drill-head">
+    <div>
+      <h2 id="workspace-title">本地业务环境</h2>
+      <p>先检查环境，后端 API 就绪后启动控制台。仿真器按需单独启动。</p>
+      <p>首次启用管理中心，请先在项目目录运行 <code>admin-setup.cmd</code>，再启动后端 API。</p>
+    </div>
+    <div class="drill-actions">
+      <button id="check-env" type="button">环境自检</button>
+      <button id="start-workspace" type="button">一键启动</button>
+    </div>
+  </div>
+  <div id="workspace-result" class="drill-result" role="status" hidden>
+    <div><strong></strong><ul></ul></div>
+  </div>
+</section>
+<section class="grid" aria-label="服务列表">
+<article id="web" data-link="/" data-open="打开控制台">
+<div class="row"><span class="tag">检测中</span><span class="mono">:3000</span></div>
+<svg class="art" viewBox="0 0 280 164" aria-hidden="true" fill="white">
+ <use href="#scene"/>
+ <path class="deep" d="M130 108h20l4 22h12l5 6h-62l5-6h12z"/>
+ <rect x="54" y="23" width="172" height="93" rx="9" class="deep"/>
+ <rect x="50" y="19" width="172" height="93" rx="9"/>
+ <path d="M51 37h170M83 38v73" fill="none"/>
+ <path d="M62 28h1m6 0h1m6 0h1" stroke-width="3"/>
+ <path d="M59 52h15m-15 9h10m-10 10h13m-13 10h9"/>
+ <rect x="94" y="48" width="116" height="35" rx="4" class="soft" stroke="none"/>
+ <path fill="none" stroke-width="3" d="M96 70h19l8-9 8 12 11-22 12 27 11-16 8 7h12l9-11 5 6h9"/>
+ <rect x="94" y="90" width="32" height="12" rx="2" class="deep"/>
+ <rect x="136" y="90" width="32" height="12" rx="2" class="soft"/>
+ <rect x="178" y="90" width="32" height="12" rx="2" class="soft"/>
+ <path d="m199 83 9 32 6-11 12 13 6-6-13-12 12-5z" stroke-width="2.4"/>
+</svg>
+<h2>前端控制台</h2>
+<p class="desc">查看设备遥测、告警和调查报告。</p>
+</article>
+<article id="api" data-link="/readyz" data-open="查看就绪状态">
+<div class="row"><span class="tag">检测中</span><span class="mono">:8000</span></div>
+<svg class="art" viewBox="0 0 280 164" aria-hidden="true" fill="white">
+ <use href="#scene"/>
+ <path d="M120 121v10l-20 9H54m93-18v15l15 8h43M71 91H38V64m166 34h38V72" fill="none"/>
+ <circle cx="38" cy="60" r="4"/><circle cx="242" cy="69" r="4"/><circle cx="51" cy="140" r="4"/><circle cx="209" cy="145" r="4"/>
+ <use href="#rack" y="44"/><use href="#rack" y="14"/><use href="#rack" y="-16"/>
+ <path class="deep" d="m118 30 12-6h33l-12 6z"/>
+</svg>
+<h2>后端 API</h2>
+<p class="desc">提供数据查询、故障调查和告警服务。</p>
+</article>
+<article id="sim" data-link="/" data-open="打开仿真器">
+<div class="row"><span class="tag">检测中</span><span class="mono">:8099</span></div>
+<svg class="art" viewBox="0 0 280 164" aria-hidden="true" fill="white">
+ <use href="#scene"/>
+ <g stroke-width="2.5">
+ <path d="m104 66-23 28 24 35m97-64-23 28 21 34" fill="none" stroke-width="9"/>
+ <path d="m104 66-23 28 24 35m97-64-23 28 21 34" fill="none" stroke-width="4" stroke="#ffb67a"/>
+ <path d="m98 129 13-2m83 1 12-2" stroke-width="6"/>
+ <path class="soft" d="m60 54 23-18 116-3 18 12 2 19-22 14-120 4-16-10z"/>
+ <path d="m60 54 126-4 13 10-2 18-120 4-16-10z"/>
+ <path class="deep" d="m186 50 14-14 17 9 2 19-22 14 2-18z"/>
+ <path d="m201 57 13-8 1 12-13 8z" fill="#5a3425"/>
+ <path d="m206 59 5-3" stroke="white"/>
+ <path d="m98 58 43-1m-43 8 26-1m21 0 9-1" stroke-width="3"/>
+ <path d="m118 35 8-9h25l8 8" class="deep"/>
+ <path d="m89 75-24 27 22 34h-8L52 104q-3-5 1-10l20-28zm96-4-23 27 21 35h-8l-27-33q-3-5 1-10l20-28z" class="soft"/>
+ <circle cx="80" cy="71" r="14"/><circle cx="80" cy="71" r="7" class="deep"/>
+ <circle cx="177" cy="67" r="14"/><circle cx="177" cy="67" r="7" class="deep"/>
+ <circle cx="59" cy="100" r="6"/><circle cx="155" cy="96" r="6"/>
+ <path d="M79 137h11m84-3h12" stroke-width="7"/>
+ <path d="M228 44q10 7 4 17m4-24q15 11 6 28" fill="none"/>
+ </g>
+</svg>
+<h2>Go2 仿真器</h2>
+<p class="desc">观察机器狗运动，模拟关节故障。</p>
+</article>
+</section>
+<div class="note"><svg class="icon" viewBox="0 0 20 20" aria-hidden="true"><circle cx="10" cy="10" r="8"/><path d="M10 9v5m0-9v.5"/></svg>
+<span id="hint">三个服务可独立启动。查看控制台数据需要后端 API。</span></div>
+<section class="drill" aria-labelledby="drill-title">
+  <div class="drill-head">
+    <div>
+      <h2 id="drill-title">本地仿真演练</h2>
+      <p>每台 12 个关节 · 5 Hz · 模拟 5 秒。使用独立临时库，无需启动服务。</p>
+    </div>
+    <div class="drill-actions">
+      <select id="devices" aria-label="仿真设备数">
+        <option value="1">1 台</option><option value="5">5 台</option><option value="10">10 台</option>
+      </select>
+      <button type="button" data-drill="stress">写入压测</button>
+      <button type="button" data-drill="recovery">断网恢复</button>
+    </div>
+  </div>
+  <div class="drill-head trial-head">
+    <div>
+      <h2>单机联调</h2>
+      <p>模拟 1 台 Go2 · 4 组各 10 秒的场景 · 30 秒加速写入。报告可在控制台「单机联调」中打开。</p>
+    </div>
+    <button type="button" data-drill="trial">运行单机联调</button>
+  </div>
+  <div id="drill-result" class="drill-result" hidden>
+    <div role="status"><strong></strong><p></p></div>
+    <button type="button" id="download" hidden>导出 JSON</button>
+  </div>
+</section>
+<footer><span>仅限本机访问 · 关闭此页后服务继续运行</span><span id="time">自动刷新</span></footer>
+</main>
+<script>
+const drillPanel = document.querySelector('#drill-result');
+const download = document.querySelector('#download');
+const deviceCount = document.querySelector('#devices');
+const drillButtons = document.querySelectorAll('[data-drill]');
+const drillLabels = { stress:'写入压测', recovery:'断网恢复', trial:'单机联调 · 仿真' };
+const metricNames = {expected:'应写入',accepted:'接收',rows:'入库',duplicates:'重复识别',
+  events_per_second:'首发吞吐（条/秒）',p95_ms:'批次 P95（毫秒）',pending:'待补传',dropped:'丢弃',
+  checks:'符合预期的场景数',restarts:'重连次数',replayed:'补传',queued:'断网入队',live:'重连实时样本'};
+let pendingCheck = false;
+let pollDrill;
+async function updateDrill(kind) {
+  if (pendingCheck) return;
+  pendingCheck = true;
+  clearTimeout(pollDrill);
+  const controls = [deviceCount,...drillButtons];
+  controls.forEach(control => { control.disabled = true; });
+  let running = false;
+  try {
+    const count = kind === 'trial' ? '1' : deviceCount.value;
+    const response = kind
+      ? await fetch('/drills/' + kind + '/' + count, {method:'POST',headers:{'X-Data-Dog':'launcher'}})
+      : await fetch('/drills');
+    if (!response.ok && response.status !== 409 && response.status !== 503) throw new Error();
+    const report = await response.json();
+    drillPanel.hidden = report.state === 'idle';
+    if (drillPanel.hidden) return;
+    running = report.state === 'running';
+    drillPanel.dataset.state = report.state;
+    const state = {passed:'已通过',failed:'未通过',running:'进行中'}[report.state];
+    drillPanel.querySelector('strong').textContent =
+      [drillLabels[report.kind],report.devices + ' 台',state].join(' · ');
+    const metrics = Object.entries(report.metrics || {}).map(([key,value]) =>
+      metricNames[key] + ' ' + value.toLocaleString('zh-CN', {maximumFractionDigits:2}));
+    drillPanel.querySelector('p').textContent = running ? '正在临时库中运行，请稍候…' :
+      report.error || ['实耗 ' + report.elapsed_s + ' 秒',...metrics].join(' · ');
+    download.hidden = running || (report.kind === 'trial' && !report.trial);
+    download.onclick = () => {
+      const payload = report.kind === 'trial' ? report.trial : report;
+      const url = URL.createObjectURL(new Blob([JSON.stringify(payload,null,2)], {type:'application/json'}));
+      const a = document.createElement('a');
+      a.href = url;
+      a.download = 'data-dog-' + report.kind + '-' + Math.floor(report.started_at) + '.json';
+      a.click();
+      setTimeout(() => URL.revokeObjectURL(url),1000);
+    };
+  } catch {
+    drillPanel.hidden = false;
+    download.hidden = true;
+    drillPanel.dataset.state = 'failed';
+    drillPanel.querySelector('strong').textContent = '暂时无法读取演练状态';
+    drillPanel.querySelector('p').textContent = '请检查本机服务。如果刚更新过项目，请退出旧启动台并重新打开。';
+  } finally {
+    pendingCheck = false;
+    controls.forEach(control => { control.disabled = running; });
+    if (running) pollDrill = setTimeout(() => updateDrill(),1500);
+  }
+}
+for (const button of drillButtons) button.onclick = () => updateDrill(button.dataset.drill);
+updateDrill();
+const cards = Array.from(document.querySelectorAll('article'));
+const labels = {off:'未启动',ready:'运行中',starting:'启动中',failed:'启动失败',
+  busy:'端口占用',unready:'未就绪',slow:'启动超时',lost:'连接中断'};
+const tips = {
+  busy:'端口已被占用或服务暂时没有响应，请稍后刷新。',
+  slow:'进程仍在运行，请检查 .dev-logs 目录中的日志。',
+  unready:'后端尚未就绪，请检查数据库和服务日志。',
+  lost:'无法连接启动台，请重新双击桌面快捷方式。'
+};
+function summary(){
+  if (cards.some(c => !c.dataset.state)) return;
+  const count = state => cards.filter(c => c.dataset.state === state).length;
+  const ready = count('ready');
+  const starting = count('starting');
+  document.querySelector('#summary').textContent =
+    ready + ' / 3 个服务正在运行' + (starting ? '，' + starting + ' 个正在启动。' :
+      ready === 3 ? '，选择下方入口即可打开。' : '，点击启动所需的服务。');
+  document.querySelector('#hint').textContent =
+    document.querySelector('#web').dataset.state === 'ready' && document.querySelector('#api').dataset.state === 'off'
+    ? '前端已启动。要加载设备和告警数据，请单独启动后端 API。'
+    : '三个服务可独立启动。查看控制台数据需要后端 API。';
+}
+function paint(card, result){
+  const {state, detail, port} = result;
+  card.dataset.state = state;
+  card.querySelector('.tag').textContent = labels[state];
+  card.querySelector('.detail').textContent = detail || tips[state] || '';
+  if (port) card.querySelector('.mono').textContent = ':' + port;
+  const link = card.querySelector('a');
+  const button = card.querySelector('button');
+  link.hidden = state !== 'ready';
+  if (!link.hidden) link.href = 'http://127.0.0.1:' + port + card.dataset.link;
+  button.hidden = !link.hidden;
+  button.disabled = !['off','failed'].includes(state);
+  button.querySelector('span').textContent = state === 'off' ? '启动服务' :
+    state === 'failed' ? '重新启动' : state === 'starting' ? '正在启动…' : labels[state];
+  button.querySelector('svg').style.display = button.disabled ? 'none' : '';
+  summary();
+}
+async function check(card, start = false){
+  if (card.pending) {
+    if (start) card.startRequested = true;
+    return;
+  }
+  card.pending = true;
+  if (start) paint(card, {state:'starting'});
+  try {
+    const result = await fetch((start ? '/start/' : '/status/') + card.id, {
+      method:start ? 'POST' : 'GET', headers:{'X-Data-Dog':'launcher'},
+      signal:AbortSignal.timeout(20000)
+    });
+    if (!result.ok) throw Error();
+    paint(card, await result.json());
+    document.querySelector('#time').textContent = '上次检查  ' + new Date().toLocaleTimeString('zh-CN',{hour12:false});
+  } catch {
+    paint(card, {state:'lost'});
+  } finally {
+    card.pending = false;
+    if (card.startRequested) {
+      card.startRequested = false;
+      check(card, true);
+    }
+  }
+}
+async function refresh(){
+  const button = document.querySelector('#refresh');
+  if (button.disabled) return;
+  button.disabled = true;
+  try { await Promise.all(cards.map(card => check(card))); }
+  finally { button.disabled = false; }
+}
+for (const card of cards) {
+  card.insertAdjacentHTML('beforeend',
+    '<p class="detail" role="status"></p>' +
+    '<button class="action" disabled><svg class="icon"><use href="#play"/></svg><span>检测中…</span></button>' +
+    '<a class="action" target="_blank" rel="noopener noreferrer" hidden><span></span><svg class="icon"><use href="#arrow"/></svg></a>');
+  card.querySelector('a span').textContent = card.dataset.open;
+  const button = card.querySelector('button');
+  button.setAttribute('aria-label', '启动' + card.querySelector('h2').textContent);
+  button.onclick = () => check(card, true);
+}
+document.querySelector('#refresh').onclick = refresh;
+const envButton = document.querySelector('#check-env');
+const launchButton = document.querySelector('#start-workspace');
+const workspacePanel = document.querySelector('#workspace-result');
+async function workspace(action){
+  envButton.disabled = launchButton.disabled = true;
+  const title = workspacePanel.querySelector('strong');
+  const list = workspacePanel.querySelector('ul');
+  const checking = action === 'check';
+  let running = false;
+  if (checking || action === 'start') {
+    workspacePanel.hidden = false;
+    workspacePanel.dataset.state = 'running';
+    list.replaceChildren();
+    title.textContent = '正在检查启动条件…';
+  }
+  try {
+    const start = action === 'start';
+    const response = await fetch(checking ? '/environment' : start ? '/workspace/start' : '/workspace', {
+      method: start ? 'POST' : 'GET', headers:{'X-Data-Dog':'launcher'},
+      signal: AbortSignal.timeout(25000)
+    });
+    if (!response.ok && response.status !== 409) throw Error();
+    const data = await response.json();
+    if (data.state === 'idle') return;
+    running = data.state === 'running';
+    workspacePanel.hidden = false;
+    workspacePanel.dataset.state = checking ? (data.ok ? 'passed' : 'failed') : data.state;
+    title.textContent = checking ? (data.ok ? '环境自检通过' : '请处理未通过的项目') : data.note;
+    list.replaceChildren();
+    if (checking || data.state === 'failed') {
+      for (const check of data.checks || []) {
+        const row = document.createElement('li');
+        row.dataset.failed = String(!check.ok);
+        row.textContent = (check.ok ? '通过' : '未通过') + ' · ' + check.name + ' · ' + check.note;
+        list.append(row);
+      }
+    }
+    if (!checking) refresh();
+  } catch {
+    workspacePanel.hidden = false;
+    workspacePanel.dataset.state = 'failed';
+    title.textContent = '无法读取启动状态，请刷新核对后再操作。';
+  } finally {
+    envButton.disabled = launchButton.disabled = running;
+    if (running) setTimeout(() => workspace('status'), 1800);
+  }
+}
+envButton.onclick = () => workspace('check');
+launchButton.onclick = () => workspace('start');
+workspace('status');
+document.addEventListener('visibilitychange', () => { if (!document.hidden) refresh(); });
+setInterval(() => { if (!document.hidden) refresh(); }, 10000);
+setInterval(() => {
+  if (!document.hidden) cards.filter(c => c.dataset.state === 'starting').forEach(c => check(c));
+}, 1800);
+refresh();
+</script>
+</body>
+</html>

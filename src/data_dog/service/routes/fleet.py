@@ -23,6 +23,7 @@ from ...storage.models import FleetDevice, FleetNode, FleetWarning, TelemetryEve
 from ..deps import require_tenant, require_tenant_and_device
 from ..fleet import Profile, describe, device_key, get_device, history, ingest, register
 from ..fleet_monitor import CLOCK_TOLERANCE, FRESH_SECONDS, device_monitor, unread_warning
+from ..order_access import OrderHeaders, authorize_order, check_participant
 from .feedback import lock_alert
 
 router = APIRouter(prefix="/v1/fleet", tags=["fleet"])
@@ -198,7 +199,8 @@ def _public(o: WorkOrderRow) -> dict[str, Any]:
             "updated": o.updated}
 
 
-def _create(s: Session, tenant: str, order: Order, *, reuse: bool = True) -> WorkOrderRow:
+def _create(s: Session, tenant: str, order: Order, *, reuse: bool = True,
+            actor: str | None = None) -> WorkOrderRow:
     active = s.query(WorkOrderRow).filter_by(tenant_id=tenant, event_id=order.event_id).filter(
         WorkOrderRow.state != "closed")
     # Legacy device refs may resolve to an inventory ID after registration.
@@ -210,12 +212,15 @@ def _create(s: Session, tenant: str, order: Order, *, reuse: bool = True) -> Wor
             raise HTTPException(409, "此部件已有工单，请刷新")
         return pending
     now = time.time()
+    created: dict[str, Any] = {"action": "create", "at": now, "note": order.title}
+    if actor is not None:
+        created.update(actor=actor, owner=order.owner)
     row = WorkOrderRow(tenant_id=tenant, order_id=uuid.uuid4().hex, device_id=order.device_id,
                        component=order.component, event_id=order.event_id,
                        state="assigned" if order.owner else "open", updated=now,
                        details={"title": order.title, "owner": order.owner, "urgent": order.urgent,
                                 "due": now if order.urgent else now + 86400,
-                                "history": [{"action": "create", "at": now, "note": order.title}]})
+                                "history": [created]})
     s.add(row)
     try:
         s.flush()
@@ -253,7 +258,8 @@ def orders(tenant: str = Depends(require_tenant), device_id: str = "", event_id:
 
 
 @router.post("/orders")
-def new_order(order: Order, tenant: str = Depends(require_tenant)):
+def new_order(order: Order, tenant: str = Depends(require_tenant), headers: OrderHeaders = None):
+    actor = authorize_order(tenant, headers, "assign" if order.owner else "create", order.owner)
     with session_scope(tenant_id=tenant) as s:
         if order.event_id:
             alert = lock_alert(s, tenant, order.event_id)
@@ -267,11 +273,14 @@ def new_order(order: Order, tenant: str = Depends(require_tenant)):
                                    alert.device_ref)
         else:
             get_device(s, tenant, order.device_id)
-        return {"ok": True, "order": _public(_create(s, tenant, order))}
+        return {"ok": True, "order": _public(_create(s, tenant, order, actor=actor))}
 
 
 @router.post("/orders/{oid}")
-def transition(oid: str, change: Change, tenant: str = Depends(require_tenant)):
+def transition(oid: str, change: Change, tenant: str = Depends(require_tenant),
+               headers: OrderHeaders = None):
+    actor = authorize_order(tenant, headers, change.action,
+                            change.owner if change.action == "assign" else "")
     transitions = {("open", "assign"): "assigned", ("assigned", "repair"): "review",
                    ("review", "return"): "assigned", ("review", "pass"): "closed"}
     with session_scope(tenant_id=tenant) as s:
@@ -282,6 +291,8 @@ def transition(oid: str, change: Change, tenant: str = Depends(require_tenant)):
         if not state or change.revision != o.revision:
             raise HTTPException(409, "状态或版本已变更，请刷新")
         info = dict(o.details)
+        if actor is not None:
+            check_participant(actor, change.action, info)
         if change.action == "assign":
             if not change.owner:
                 raise HTTPException(422, "请指定负责人")
@@ -296,6 +307,8 @@ def transition(oid: str, change: Change, tenant: str = Depends(require_tenant)):
             raise HTTPException(422, "仅提交维修记录时可填写费用和工时")
         now = time.time()
         entry = {"at": now, "action": change.action, "note": change.note, "owner": info["owner"]}
+        if actor is not None:
+            entry["actor"] = actor
         if change.action == "repair":
             entry.update(measurements)
         info["history"] = [*info["history"], entry]

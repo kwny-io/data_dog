@@ -27,13 +27,35 @@
  *    *selection*, not user authorization: run it behind an authenticating proxy.
  *  - **Per-user authorization is opt-in** (`DD_WEB_TRUST_PROXY_AUTH=1` +
  *    `DD_WEB_USER_TENANTS`): a trusted reverse proxy names the user, and the
- *    console refuses tenants outside that user list. Console-level only — the
- *    service still enforces tenancy itself from the forced `X-Tenant-Id`.
+ *    console refuses tenants outside that user list. The service also enforces
+ *    tenancy and optionally operator roles for order and notification writes.
  *  - The console itself becomes a privileged surface, so it is gated: set
  *    `DD_WEB_BASIC_AUTH=user:pass`, or explicitly opt out for local use with
  *    `DD_WEB_ALLOW_ANONYMOUS=1`. If a key is configured and neither is set, the
  *    proxy **fails closed** rather than exposing an unauthenticated console.
  */
+
+// Only the route adapter can opt a request into forwarding operator credentials.
+// A browser header, ordinary environment variable or other API path cannot.
+const orderWrite = Symbol("orderWrite");
+type ProxyEnv = Record<string, string | undefined> & { [orderWrite]?: boolean };
+
+export function proxyEnvForRoute(
+  method: string, path: string[], env: ProxyEnv = process.env,
+): ProxyEnv {
+  const apiPath = sanitizeApiPath(path) ?? "";
+  const protectedWrite =
+    (method === "PUT" && apiPath === "v1/oncall") ||
+    (method === "POST" && (
+      /^v1\/fleet\/orders(?:\/[^/]+)?$/.test(apiPath) ||
+      /^v1\/alerts\/[^/]+\/ack$/.test(apiPath)
+    ));
+  if (!protectedWrite) return env;
+  if (env.DD_WEB_ORDER_PROXY_TOKEN === undefined && env.DD_WEB_ORDER_GATEWAY_TOKEN === undefined) {
+    return env;
+  }
+  return { ...env, [orderWrite]: true };
+}
 
 export interface ProxyConfig {
   /** Upstream data_dog service (server-side address; never sent to the browser). */
@@ -58,6 +80,7 @@ export interface ProxyConfig {
   basicAuth: string;
   /** Explicit, auditable opt-out used when running locally without a gate. */
   allowAnonymous: boolean;
+  [orderWrite]?: { gateway: string; token: string };
 }
 
 export interface AuthOk {
@@ -107,9 +130,15 @@ export function parseUserTenants(raw: string | undefined): Map<string, string[]>
 
 
 export function resolveProxyConfig(
-  env: Record<string, string | undefined> = process.env,
+  env: ProxyEnv = process.env,
 ): ProxyConfig {
   return {
+    ...(env[orderWrite] && {
+      [orderWrite]: {
+        gateway: env.DD_WEB_ORDER_GATEWAY_TOKEN ?? "",
+        token: env.DD_WEB_ORDER_PROXY_TOKEN ?? "",
+      },
+    }),
     baseUrl: (env.DD_WEB_API_BASE_URL ?? DEFAULT_BASE_URL).replace(/\/+$/, ""),
     apiKey: (env.DD_WEB_API_KEY ?? "").trim(),
     tenant: (env.DD_WEB_TENANT ?? DEFAULT_TENANT).trim() || DEFAULT_TENANT,
@@ -293,21 +322,36 @@ export function resolveTenant(
  *    only touches tenants assigned to them. This is **console-level** authorization.
  *
  * Boundaries (read before enabling): the upstream proxy MUST strip the user header
- * from inbound requests, or anyone can impersonate a user; the backend still sees
- * one global key and does its own tenant enforcement from `X-Tenant-Id`; this is
- * not a user directory, not OIDC, and not per-user authorization *inside* the
- * service. See docs/delivery.md for what remains open.
+ * from inbound requests. For protected writes the gateway must also
+ * overwrite the gateway credential. The backend checks roles independently.
  */
 export function resolveIdentity(
   incoming: Headers,
   cfg: ProxyConfig,
 ): { ok: true; user: string; tenant: string } | { ok: false; status: number; message: string } {
+  const order = cfg[orderWrite];
+  if (order) {
+    const valid = /^[A-Za-z0-9_-]{32,128}$/;
+    if (!cfg.trustProxyAuth || !/^x-[a-z0-9-]+$/.test(cfg.userHeader) ||
+        cfg.userHeader.startsWith("x-dd-order-") ||
+        !valid.test(order.gateway) || !valid.test(order.token) ||
+        order.gateway === order.token || order.gateway === cfg.apiKey || order.token === cfg.apiKey) {
+      return { ok: false, status: 503, message: "操作人代理授权配置缺失或无效" };
+    }
+    if (!safeEqual(incoming.get("x-dd-order-gateway") ?? "", order.gateway)) {
+      return { ok: false, status: 403, message: "缺少可信网关身份" };
+    }
+  }
   if (!cfg.trustProxyAuth) {
     const base = resolveTenant(incoming, cfg);
     return base.ok ? { ok: true, user: "", tenant: base.tenant } : base;
   }
 
   const user = (incoming.get(cfg.userHeader) ?? "").trim();
+  if (order && (!/^[A-Za-z0-9][A-Za-z0-9._@+-]{0,79}$/.test(user) ||
+      user === order.gateway || user === order.token)) {
+    return { ok: false, status: 403, message: "操作人身份无效" };
+  }
   if (!user) {
     return { ok: false, status: 403,
              message: `缺少身份头 ${cfg.userHeader}：反代没有注入已认证用户（失败关闭）` };
@@ -347,5 +391,14 @@ export function buildUpstreamHeaders(
   // client header — see module docstring.
   out.set("X-Tenant-Id", tenant);
   if (cfg.apiKey) out.set("X-API-Key", cfg.apiKey);
+  const order = cfg[orderWrite];
+  if (order) {
+    const who = resolveIdentity(incoming, cfg);
+    if (!who.ok || who.tenant !== tenant || !checkConsoleAuth(incoming.get("authorization"), cfg).ok) {
+      throw new Error("操作人代理身份校验失败");
+    }
+    out.set("X-DD-Order-Token", order.token);
+    out.set("X-DD-Order-User", who.user);
+  }
   return out;
 }

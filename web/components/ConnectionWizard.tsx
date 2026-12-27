@@ -16,12 +16,23 @@ type Suggestion = {
   node: string;
   at: number;
 };
+const signalNames = { temperature: "温度", current: "电流", torque: "扭矩" };
+type Coverage = {
+  source: Device["source"];
+  historical: boolean;
+  covered: number;
+  expected: number;
+  missing: string[];
+  missing_signals: Partial<Record<keyof typeof signalNames, string[]>>;
+  complete: boolean;
+};
 type Report = {
   id: string;
   state: "configured" | "receiving" | "imported" | "waiting" | "issue";
   at: number;
   checks: { title: string; level: "pass" | "info" | "wait" | "fail"; message: string }[];
   samples: { component: string; time: number; temperature: number }[];
+  coverage?: Coverage | null;
 };
 const channels = {
   dds: "Go2 SDK · DDS 只读",
@@ -38,6 +49,37 @@ const states = {
 };
 const levels = { pass: "通过", wait: "待确认", info: "提示", fail: "异常" };
 
+function JointCoverage({ data }: { data: Coverage }) {
+  return (
+    <div className="space-y-2 rounded-lg border border-rule bg-paper p-4">
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <strong>关节覆盖 {data.covered} / {data.expected}</strong>
+        <span className={data.complete ? "text-ink-muted" : "text-amber-600"}>
+          {data.complete ? "窗口内已采齐配置指标" : "采样不完整"}
+        </span>
+      </div>
+      <p className="text-xs text-ink-muted">
+        {data.source === "live" ? "真机" : "仿真"} ·{" "}
+        {data.historical ? "当前配置的文件样本，不代表实时在线" : "近 60 秒内有效采样，不含补传"}。
+        仅统计窗口内是否有读数，不代表持续在线或设备健康。
+      </p>
+      {data.missing.length > 0 && (
+        <p>缺失关节 · {data.missing.map(componentName).join("、")}</p>
+      )}
+      {(Object.keys(signalNames) as (keyof typeof signalNames)[]).map(name => {
+        const parts = data.missing_signals[name];
+        if (!parts?.length) return null;
+        return (
+          <p key={name}>
+            {signalNames[name]}缺测 · {parts.length === data.covered
+              ? "全部已覆盖关节" : parts.map(componentName).join("、")}
+          </p>
+        );
+      })}
+    </div>
+  );
+}
+
 function ReportView({ report }: { report: Report }) {
   return (
     <div className="space-y-3">
@@ -45,6 +87,7 @@ function ReportView({ report }: { report: Report }) {
         <strong>{states[report.state]}</strong>
         <span className="text-ink-muted text-xs">检查于 {stamp(report.at)}</span>
       </div>
+      {report.coverage && <JointCoverage data={report.coverage} />}
       <ul className="space-y-2">
         {report.checks.map((c) => (
           <li key={c.title} className="flex flex-wrap gap-2">
@@ -61,7 +104,7 @@ function ReportView({ report }: { report: Report }) {
       {report.samples.length > 0 && (
         <details>
           <summary className="cursor-pointer">
-            当前配置下的最近样本 · {report.samples.length} 个部件
+            当前配置下的最近样本 · {report.samples.length} 个部件（可能包含过期读数）
           </summary>
           <div className="mt-2 grid gap-2 md:grid-cols-2">
             {report.samples.map((s) => (

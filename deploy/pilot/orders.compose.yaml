@@ -1,0 +1,48 @@
+# Optional overlay, merged with compose.pilot.yaml. See docs/pilot-integration.md.
+# Use one distinct personal login per function for this single-site pilot.
+services:
+  api:
+    environment:
+      DD_ORDER_ACCESS: '{"${PILOT_TENANT:?set PILOT_TENANT}":{"${PILOT_DISPATCHER:?set PILOT_DISPATCHER}":["dispatcher"],"${PILOT_TECHNICIAN:?set PILOT_TECHNICIAN}":["technician"],"${PILOT_REVIEWER:?set PILOT_REVIEWER}":["reviewer"]}}'
+      DD_ORDER_PROXY_TOKEN: ${PILOT_ORDER_PROXY_TOKEN:?set PILOT_ORDER_PROXY_TOKEN}
+
+  web:
+    environment:
+      DD_WEB_TRUST_PROXY_AUTH: "1"
+      DD_WEB_USER_HEADER: x-auth-request-user
+      DD_WEB_USER_TENANTS: "${PILOT_DISPATCHER}:${PILOT_TENANT};${PILOT_TECHNICIAN}:${PILOT_TENANT};${PILOT_REVIEWER}:${PILOT_TENANT}"
+      DD_WEB_ORDER_GATEWAY_TOKEN: ${PILOT_ORDER_GATEWAY_TOKEN:?set PILOT_ORDER_GATEWAY_TOKEN}
+      DD_WEB_ORDER_PROXY_TOKEN: ${PILOT_ORDER_PROXY_TOKEN:?set PILOT_ORDER_PROXY_TOKEN}
+    healthcheck:
+      test:
+        - CMD
+        - node
+        - -e
+        - >-
+          const authorization = 'Basic ' + Buffer.from(process.env.DD_WEB_BASIC_AUTH).toString('base64');
+          const user = process.env.DD_WEB_USER_TENANTS.split(':')[0];
+          fetch('http://127.0.0.1:3000/api/dd/v1/fleet/overview',
+          {headers: {authorization, 'x-auth-request-user': user}, signal: AbortSignal.timeout(5000)})
+          .then(async r => process.exit(r.ok && (await r.json()).ok === true ? 0 : 1))
+          .catch(() => process.exit(1))
+
+  caddy:
+    environment:
+      PILOT_DISPATCHER: ${PILOT_DISPATCHER:?set PILOT_DISPATCHER}
+      PILOT_DISPATCHER_HASH: ${PILOT_DISPATCHER_HASH:?set PILOT_DISPATCHER_HASH}
+      PILOT_TECHNICIAN: ${PILOT_TECHNICIAN:?set PILOT_TECHNICIAN}
+      PILOT_TECHNICIAN_HASH: ${PILOT_TECHNICIAN_HASH:?set PILOT_TECHNICIAN_HASH}
+      PILOT_REVIEWER: ${PILOT_REVIEWER:?set PILOT_REVIEWER}
+      PILOT_REVIEWER_HASH: ${PILOT_REVIEWER_HASH:?set PILOT_REVIEWER_HASH}
+      PILOT_ORDER_GATEWAY_TOKEN: ${PILOT_ORDER_GATEWAY_TOKEN:?set PILOT_ORDER_GATEWAY_TOKEN}
+      PILOT_WEB_PASSWORD: ${PILOT_WEB_PASSWORD:?set PILOT_WEB_PASSWORD}
+    volumes:
+      - ./deploy/pilot/Caddyfile.orders:/etc/caddy/Caddyfile:ro
+    # The internal Basic credential never needs to be entered by a browser.
+    entrypoint: ["/bin/sh", "-ec"]
+    command:
+      - |
+        PILOT_INTERNAL_BASIC=$$(printf 'operator:%s' "$$PILOT_WEB_PASSWORD" | base64 | tr -d '\n')
+        export PILOT_INTERNAL_BASIC
+        unset PILOT_WEB_PASSWORD
+        exec caddy run --config /etc/caddy/Caddyfile --adapter caddyfile

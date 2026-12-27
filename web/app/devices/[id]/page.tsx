@@ -1,4 +1,6 @@
 "use client";
+import { PageHeading } from "@/components/Workspace";
+import { ConsoleIcon } from "@/components/ConsoleIcon";
 import { useParams, useSearchParams } from "next/navigation";
 import Link from "next/link";
 import { Suspense, useMemo, useState } from "react";
@@ -391,13 +393,13 @@ function DeviceSession({ id, initial }: { id: string; initial?: Focus }) {
     showHistory(warningWindow(warning), warning);
   }
   return (
-    <div className="space-y-5">
-      <Link className={link} href="/devices">
-        ← 设备管理
-      </Link>
-      <h1 className="text-2xl font-semibold break-all">
-        {d ? environment(d) + " · " + (d.name || d.serial) : id}
-      </h1>
+    <div className="dd-overview">
+      <PageHeading icon="device" title={d ? environment(d) + " · " + (d.name || d.serial) : id}>
+        <Link className="dd-secondary" href="/devices"><ConsoleIcon name="device" />设备管理</Link>
+        <button type="button" className="dd-primary" onClick={() => void data.refetch()}>
+          <ConsoleIcon name="refresh" />刷新快照与配置
+        </button>
+      </PageHeading>
       {d && <Connection key={d.id + d.revision} d={d} />}
       {d && (
         <div className="flex flex-wrap items-center gap-3 text-sm">
@@ -424,7 +426,6 @@ function DeviceSession({ id, initial }: { id: string; initial?: Focus }) {
               : d.channel === "file" ? "文件来源 · 仅历史回放"
                 : !d.enabled ? "采集已暂停 · 仅历史回放" : "历史快照 · 切换视图会保留本页回放位置"}
           </span>
-          <button type="button" className={link} onClick={() => void data.refetch()}>刷新快照与配置</button>
         </div>
       )}
       {monitor && (

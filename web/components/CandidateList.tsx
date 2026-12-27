@@ -53,7 +53,7 @@ export function CandidateList({
         <EmptyState title="没有候选异常" hint={emptyCandidatesHint(tenant)} />
       ) : (
         <>
-          <ul className="divide-rule divide-y">
+          <ul className="dd-candidate-list divide-rule divide-y" data-lenis-prevent>
             {q.data.items.map((c) => (
               // The row is selectable, but it also contains its own control
               // (CopyId renders a <button>). A <button> may not contain a
@@ -73,33 +73,29 @@ export function CandidateList({
                     selectedId === c.candidate_id && "row-tick-active bg-primary-soft",
                   )}
                 />
-                <div className="pointer-events-none relative z-10 flex w-full items-center gap-2 px-3 py-2.5 text-left">
+                <div className="pointer-events-none relative z-10 flex w-full items-center gap-2 px-5 py-3 text-left">
                   <span className="flex min-w-0 flex-1 flex-col gap-1">
                     <span className="flex items-center justify-between gap-2">
                       <span className="flex min-w-0 items-baseline gap-1.5">
-                        <span className="text-ink truncate text-sm">
+                        <span className="text-ink truncate text-sm font-medium">
                           {componentLabel(c.component_ref)}
                         </span>
                         <TechValue value={c.component_ref} label="部件标识" />
                       </span>
                       <SeverityBadge severity={c.severity_hint} />
                     </span>
-                    <span className="text-ink-faint flex items-center justify-between gap-2 text-[11px]">
-                      <span className="flex min-w-0 items-baseline gap-1.5">
-                        {/* 设备号必须在列表上。只有「左前髋关节电机 严重」的话，
-                            机群里根本分不清是哪台机器出的问题——而这是值班人的第一个问题。 */}
-                        <span className="truncate" title={c.device_sn}>
-                          {c.device_sn}
-                        </span>
-                        <CopyId
-                          id={c.candidate_id}
-                          short={18}
-                          className="pointer-events-auto"
-                        />
-                      </span>
+                    <span className="truncate text-xs text-ink-muted" title={c.device_sn}>
+                      {c.device_sn}
+                    </span>
+                    <span className="text-ink-faint flex items-center justify-between gap-2 text-xs">
+                      <CopyId
+                        id={c.candidate_id}
+                        short={12}
+                        className="pointer-events-auto"
+                      />
                       <span
                         className={clsx(
-                          "reading",
+                          "reading shrink-0 whitespace-nowrap",
                           TONE_CLASS[severityTone(c.severity_hint)].text,
                         )}
                       >

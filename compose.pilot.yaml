@@ -1,0 +1,184 @@
+# Standalone project. Build the tagged images before "up". See docs/pilot-deploy.md.
+name: data-dog-pilot
+
+x-runtime: &runtime
+  DD_DATABASE_URL: postgresql+psycopg://pilot_app:${PILOT_DB_APP_PASSWORD:?set PILOT_DB_APP_PASSWORD}@db:5432/pilot
+  DD_STATE_BACKEND: postgres
+  DD_AUTO_MIGRATE: "0"
+  DD_PARTITION_AUTO_ENSURE: "0"
+  DD_STREAM_ENABLED: "0"
+  DD_INVESTIGATE_OFFLINE: "0"
+
+services:
+  db:
+    image: postgres:16-alpine
+    restart: unless-stopped
+    environment:
+      POSTGRES_DB: pilot
+      POSTGRES_USER: pilot_admin
+      POSTGRES_PASSWORD: ${PILOT_DB_ADMIN_PASSWORD:?set PILOT_DB_ADMIN_PASSWORD}
+      PILOT_DB_MIGRATOR_PASSWORD: ${PILOT_DB_MIGRATOR_PASSWORD:?set PILOT_DB_MIGRATOR_PASSWORD}
+      PILOT_DB_APP_PASSWORD: ${PILOT_DB_APP_PASSWORD:?set PILOT_DB_APP_PASSWORD}
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+      - ./deploy/pilot/01-roles.sql:/docker-entrypoint-initdb.d/01-roles.sql:ro
+    networks: [storage]
+    healthcheck:
+      # The temporary server used by docker-entrypoint-initdb.d listens on a socket only.
+      test: ["CMD", "pg_isready", "-h", "127.0.0.1", "-U", "pilot_admin", "-d", "pilot"]
+      interval: 5s
+      timeout: 4s
+      start_period: 20s
+      retries: 12
+
+  migrate:
+    image: &api_image data-dog-pilot-api:${PILOT_VERSION:?set PILOT_VERSION}
+    pull_policy: never
+    restart: "no"
+    depends_on:
+      db:
+        condition: service_healthy
+    environment:
+      DD_DATABASE_URL: postgresql+psycopg://pilot_migrator:${PILOT_DB_MIGRATOR_PASSWORD:?set PILOT_DB_MIGRATOR_PASSWORD}@db:5432/pilot
+      DD_AUTO_MIGRATE: "0"
+    networks: [storage]
+    volumes:
+      - ./deploy/pilot/migrate.py:/opt/pilot/migrate.py:ro
+    command: ["python", "/opt/pilot/migrate.py"]
+    healthcheck:
+      disable: true
+
+  api:
+    image: *api_image
+    build:
+      context: .
+      dockerfile: Dockerfile
+    restart: unless-stopped
+    stop_grace_period: 45s
+    depends_on:
+      db:
+        condition: service_healthy
+      migrate:
+        condition: service_completed_successfully
+    networks: [storage, upstream]
+    environment:
+      <<: *runtime
+      DD_TENANT_KEYS: '{"${PILOT_TENANT:?set PILOT_TENANT}":"${PILOT_TENANT_KEY:?set PILOT_TENANT_KEY}"}'
+      DD_PUBLIC_BASE_URL: https://${PILOT_HOST:?set PILOT_HOST}/api/dd
+    healthcheck:
+      test:
+        - CMD
+        - python
+        - -c
+        - "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/readyz', timeout=4).close()"
+      interval: 10s
+      timeout: 6s
+      start_period: 30s
+      retries: 9
+
+  web:
+    image: data-dog-pilot-web:${PILOT_VERSION:?set PILOT_VERSION}
+    build:
+      context: ./web
+      dockerfile: Dockerfile
+      args:
+        NEXT_PUBLIC_API_BASE_URL: /api/dd
+    restart: unless-stopped
+    depends_on:
+      api:
+        condition: service_healthy
+    networks: [upstream, gateway]
+    environment:
+      DD_WEB_API_BASE_URL: http://api:8000
+      DD_WEB_TENANT: ${PILOT_TENANT:?set PILOT_TENANT}
+      DD_WEB_API_KEY: ${PILOT_TENANT_KEY:?set PILOT_TENANT_KEY}
+      DD_WEB_BASIC_AUTH: "operator:${PILOT_WEB_PASSWORD:?set PILOT_WEB_PASSWORD}"
+      DD_WEB_ALLOW_ANONYMOUS: "0"
+      DD_WEB_TRUST_PROXY_AUTH: "0"
+    healthcheck:
+      # Exercise the actual console gate, tenant key, proxy and read path.
+      test:
+        - CMD
+        - node
+        - -e
+        - >-
+          const authorization = 'Basic ' + Buffer.from(process.env.DD_WEB_BASIC_AUTH).toString('base64');
+          fetch('http://127.0.0.1:3000/api/dd/v1/fleet/overview',
+          {headers: {authorization}, signal: AbortSignal.timeout(5000)})
+          .then(async r => process.exit(r.ok && (await r.json()).ok === true ? 0 : 1))
+          .catch(() => process.exit(1))
+      interval: 20s
+      timeout: 7s
+      start_period: 15s
+      retries: 5
+
+  caddy:
+    image: caddy:2.10-alpine
+    restart: unless-stopped
+    depends_on:
+      web:
+        condition: service_healthy
+    networks: [gateway]
+    ports:
+      - "${PILOT_BIND_IP:-127.0.0.1}:443:443"
+    environment:
+      PILOT_HOST: ${PILOT_HOST:?set PILOT_HOST}
+      PILOT_WEB_HASH: ${PILOT_WEB_HASH:?set PILOT_WEB_HASH}
+    volumes:
+      - ./deploy/Caddyfile.pilot:/etc/caddy/Caddyfile:ro
+      - caddy_data:/data
+      - caddy_config:/config
+    healthcheck:
+      test: ["CMD", "wget", "-q", "-O", "/dev/null", "http://127.0.0.1:8080/healthz"]
+      interval: 15s
+      timeout: 4s
+      retries: 5
+
+  collector:
+    profiles: [mqtt]
+    image: data-dog-pilot-collector:${PILOT_VERSION:?set PILOT_VERSION}
+    build:
+      context: ./deploy/pilot
+      dockerfile: Collector.Dockerfile
+      additional_contexts:
+        pilot_api: service:api
+    restart: unless-stopped
+    stop_grace_period: 45s
+    depends_on:
+      migrate:
+        condition: service_completed_successfully
+      api:
+        condition: service_healthy
+    networks: [storage, broker]
+    environment:
+      <<: *runtime
+      PILOT_TENANT: ${PILOT_TENANT:?set PILOT_TENANT}
+      DD_FLEET_NODE_ID: ${PILOT_NODE_ID:-site-collector-01}
+      DD_FLEET_SPOOL_DIR: /var/lib/data-dog/spool
+      DD_FLEET_SPOOL_MIB: "512"
+      DD_FLEET_MQTT_PREFIX: ${PILOT_MQTT_PREFIX:-}
+      PILOT_MQTT_HOST: ${PILOT_MQTT_HOST:-}
+      PILOT_MQTT_USER: ${PILOT_MQTT_USER:-}
+      PILOT_MQTT_PASSWORD: ${PILOT_MQTT_PASSWORD:-}
+    volumes:
+      - spool:/var/lib/data-dog/spool
+    healthcheck:
+      test: ["CMD", "python", "/opt/pilot/collector.py", "health"]
+      interval: 15s
+      timeout: 8s
+      start_period: 25s
+      retries: 3
+
+networks:
+  storage:
+    internal: true
+  upstream:
+    internal: true
+  gateway: {}
+  broker: {}
+
+volumes:
+  pgdata: {}
+  caddy_data: {}
+  caddy_config: {}
+  spool: {}

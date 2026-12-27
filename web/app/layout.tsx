@@ -6,17 +6,18 @@ import { techInitScript } from "@/lib/tech-fields";
 import { siteOrigin } from "@/lib/site";
 import { SmoothScroll } from "@/lib/smooth-scroll";
 import { AppShell } from "@/components/AppShell";
-import { ConsoleBackground } from "@/components/ConsoleBackground";
 
 import "./globals.css";
+import "./console.css";
+import "./management.css";
+import "./business.css";
 
 // 每个请求都重新渲染：根布局要读**服务端**环境变量（DD_WEB_TENANT）来决定展示的租户。
 // 若被构建期静态化，租户会被烤进 HTML —— 改了环境变量却看不到变化，是那种"不报错但
 // 行为不对"的故障。控制台本来就是内部实时工具，SSR 的代价可以接受。
 export const dynamic = "force-dynamic";
 
-/* Fonts are declared with @font-face in globals.css and served from
- * public/fonts — see the comment there for why we self-host. */
+/* Ship public/fonts together with the app. See FONTS.md for deployment. */
 
 const TITLE = "遥测故障调查台";
 const DESCRIPTION = "机器狗遥测异常候选调查控制台——结论挂证据，状态可追溯。";
@@ -61,7 +62,6 @@ export default function RootLayout({ children }: { children: React.ReactNode }) 
         <script dangerouslySetInnerHTML={{ __html: techInitScript }} />
       </head>
       <body className="min-h-dvh antialiased">
-        <ConsoleBackground />
         <SmoothScroll />
         <Providers tenant={tenant} tenants={tenants}>
           <AppShell>{children}</AppShell>

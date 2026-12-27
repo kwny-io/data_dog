@@ -83,9 +83,9 @@ const ThemeContext = createContext<ThemeCtx | null>(null);
 const THEME_KEY = "dd-theme";
 
 function readStoredTheme(): Theme {
-  if (typeof window === "undefined") return "system";
+  if (typeof window === "undefined") return "dark";
   const v = window.localStorage.getItem(THEME_KEY);
-  return v === "light" || v === "dark" || v === "system" ? v : "system";
+  return v === "light" || v === "dark" || v === "system" ? v : "dark";
 }
 
 function systemPrefersDark(): boolean {
@@ -131,7 +131,7 @@ export function useTheme(): ThemeCtx {
 }
 
 /** Inline script to set the theme class before first paint (no flash). */
-export const themeInitScript = `(function(){try{var t=localStorage.getItem("${THEME_KEY}")||"system";var d=t==="dark"||(t==="system"&&matchMedia("(prefers-color-scheme: dark)").matches);document.documentElement.classList.toggle("dark",d);}catch(e){}})();`;
+export const themeInitScript = `(function(){try{var t=localStorage.getItem("${THEME_KEY}");var d=t==="system"?matchMedia("(prefers-color-scheme: dark)").matches:t!=="light";document.documentElement.classList.toggle("dark",d);}catch(e){}})();`;
 
 // ------------------------------------------------------- 租户（只读展示）
 //

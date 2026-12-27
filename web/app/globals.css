@@ -1,18 +1,28 @@
 @import "tailwindcss";
 
-/* ------------------------------------------------------------------ *
- * Fonts — self-hosted (public/fonts), not fetched at build or run time.
- *
- * IBM Plex, chosen deliberately: it comes from a computing/industrial
- * heritage rather than being a generic UI face, and it ships a true
- * monospace sibling so sans and mono read as one family. Mono is not
- * decoration — IDs, timestamps and measurements are evidence, and the
- * mono face signals that.
- *
- * Self-hosting (rather than next/font/google) keeps the build hermetic and
- * the app usable offline / behind an air-gapped network, and removes a
- * runtime dependency on Google's CDN.
- * ------------------------------------------------------------------ */
+/* All faces come from public/fonts. The HarmonyOS license requires keeping
+ * the original files intact, including when packaging an offline build. */
+@font-face {
+  font-family: "Data Dog HarmonyOS Sans SC";
+  font-style: normal;
+  font-weight: 400;
+  font-display: swap;
+  src: url("/fonts/HarmonyOS_Sans_SC_Regular.ttf") format("truetype");
+}
+@font-face {
+  font-family: "Data Dog HarmonyOS Sans SC";
+  font-style: normal;
+  font-weight: 700;
+  font-display: swap;
+  src: url("/fonts/HarmonyOS_Sans_SC_Bold.ttf") format("truetype");
+}
+@font-face {
+  font-family: "Data Dog Barlow";
+  font-style: normal;
+  font-weight: 600;
+  font-display: swap;
+  src: url("/fonts/Barlow-SemiBold.ttf") format("truetype");
+}
 
 /* Sans: variable font, one file covering the 400–700 range. */
 @font-face {
@@ -64,96 +74,101 @@
 /* ------------------------------------------------------------------ *
  * data_dog design tokens
  *
- * Visual direction: a DEEP-SPACE CONTROL CONSOLE — one pool of light behind an
- * instrument panel. The subject is industrial telemetry fault investigation, and
- * the surface should read as a measuring device that happens to be beautiful,
- * not as a product demo.
+ * Visual direction: a PRECISION INSTRUMENT BENCH. The subject is industrial
+ * telemetry fault investigation, and the surface should read as thin machined
+ * metal under a single cold light — not a product demo, and not a toy.
  *
  * The rule that governs every effect in this file: DECORATION MUST CARRY STATE.
- * Glow, glass and spectrum are still here, but each one marks something true —
- * the halo sits under a plate that has depth, the spectrum marks the single
- * primary action and the active nav rail, the rake marks a section edge. Nothing
- * moves for the sake of moving. The travelling-light effects (`.shine`,
+ * Glow, glass and the accent beam are still here, but each one marks something
+ * true — the inner top highlight is the plate's thickness, the beam marks the
+ * single primary action and the active nav rail, the rake marks a section edge.
+ * Nothing moves for the sake of moving. The travelling-light effects (`.shine`,
  * `.flow-line`, `.flow-border`) and the pointer-tracked spotlight were removed
  * for exactly this reason: continuous motion with no state behind it reads as
  * showreel, and it competed with the data for attention.
+ *
+ * Weight is deliberately LOW. Depth comes from three quiet things instead of a
+ * big halo: a 1px cool ring, an inset top highlight, and a very shallow cast
+ * shadow. Corner radius is 6px, not 10px — crisp beats pillowy. Glass blurs at
+ * 10px with barely any saturation, so a panel stays legible rather than syrupy.
+ * The result should feel precise first and luminous second.
+ *
+ * The accent is ONE cold beam that shifts temperature (cyan → azure → indigo)
+ * rather than a cyan→violet→magenta rainbow: three stops, so every existing
+ * gradient keeps its shape, but the hue drift is narrow enough that the page
+ * reads as a single instrument light. Magenta is gone from the system.
  *
  * The one memorable device stays the "evidence rail": a from→to value drawn
  * as a dimension line. Its substrate changes (glass panel, hairline rule) but
  * its job — making "a conclusion must carry its evidence" visible — does not.
  *
- * Accent is a three-stop spectrum (electric cyan → violet → magenta) used as
- * a SIGNAL, not as wallpaper. Everything structural (rules, body text, tables)
- * stays in the cool deep-space neutrals so data remains the loudest thing on
- * screen. Hierarchy on a plate-heavy page comes from CONTRAST — one hero
- * read-out bare on the substrate, supporting panels quiet — not from lighting
- * ten panels equally.
- *
  * Deliberately NOT (per brief §6): warm cream + serif + terracotta,
- * near-black + a SINGLE neon green, the newspaper-column look.
+ * near-black + a SINGLE neon green, the newspaper-column look, and the
+ * violet-fog gradient console that every generated dashboard already is.
  * ------------------------------------------------------------------ */
 
 :root {
-  /* Light = "daylight holography": a cool bright substrate so the same glass +
-     spectrum language reads in a lab / daytime context without going dark. */
-  --paper: #eef2fb;
-  --paper-sunken: #e2e8f6;
+  /* Light = "brushed aluminium": a cool, low-chroma bench surface. Not white —
+     white makes every hairline invisible and every panel floatless. */
+  --paper: #eff3f9;
+  --paper-sunken: #e4eaf3;
   --panel: #ffffff;
-  --panel-glass: rgba(255, 255, 255, 0.72); /* the frosted face over the orbs */
-  --rule: #d7dff0;
-  --rule-strong: #b3c0dd;
-  --grid: #cbd6ea;
-  --ink: #0b1526;
-  --ink-muted: #4a5772;
-  --ink-faint: #5a657f; /* was #647089 (4.5:1, no AA margin once the violet
-                           substrate lit up the glass). Now ~5.3:1, still
-                           lighter than --ink-muted. */
+  --panel-glass: rgba(255, 255, 255, 0.78); /* the frosted face over the light pool */
+  --rule: #dbe3ee; /* the working hairline — most borders in the app */
+  --rule-strong: #c0cddf; /* the emphatic one: table heads, control outlines */
+  --grid: #ccd6e4;
+  --ink: #0a1220;
+  --ink-muted: #46566e; /* 7.4:1 on panel */
+  --ink-faint: #5d6b82; /* 5.4:1 on panel — AA for 11px mono */
 
-  /* Primary action colour = the spectrum's anchor (electric indigo). */
-  --primary: #4f46e5;
-  --primary-hover: #4338ca;
-  --primary-soft: #e6e4fb;
+  /* Primary action colour = the beam's anchor (cold azure). */
+  --primary: #2563eb;
+  --primary-hover: #1d4ed8;
+  --primary-soft: #e3ecfd;
   --on-primary: #ffffff;
 
-  /* Spectrum — the accent gradient stops. Used for glow, the primary button,
-     active nav, and small highlight rules. */
-  --spec-cyan: #06b6d4;
-  --spec-violet: #7c3aed;
-  --spec-magenta: #db2777;
+  /* The beam — three stops of ONE cold light (cyan → azure → periwinkle).
+     Every gradient in the app interpolates across these, so keeping the drift
+     narrow is what makes the console read as a single instrument lamp instead
+     of a rainbow. Magenta is gone from the system by design. */
+  --spec-cyan: #0891b2;
+  --spec-violet: #2563eb;
+  --spec-magenta: #6366f1;
 
-  /* Semantics. The brief pins four named roles and says consistency beats
-     prettiness because the alert state machine is read through them. Hexes
-     keep the Streamlit-era mental model; all four clear 4.5:1 on both paper
-     and panel (see doc 38 §4.4). */
-  --critical: #dc2626;
-  --critical-soft: #fdecec;
-  --warning: #b45309;
-  --warning-soft: #fdf0e2;
-  --confirmed: #047857; /* the "good/closed" slot; #059669 read 3.6:1 on the
-                           glass face — below AA for the state text it carries */
-  --confirmed-soft: #e2f6ee;
-  --suppressed: #5b6878; /* muted/void slot */
-  --suppressed-soft: #eef1f6;
+  /* Semantics. Four named roles, read through by the alert state machine, so
+     consistency beats prettiness. All clear 4.5:1 on both paper and panel. */
+  --critical: #c81e1e;
+  --critical-soft: #fdeaea;
+  --warning: #a4620a;
+  --warning-soft: #fdf2e3;
+  --confirmed: #0b7a55; /* the "good/closed" slot; kept distinct from the cyan
+                           beam so a healthy state never reads as "accent" */
+  --confirmed-soft: #e4f6ee;
+  --suppressed: #55637a; /* muted/void slot */
+  --suppressed-soft: #edf1f6;
 
-  --focus: #4f46e5;
-  --radius: 10px; /* soft-rounded: the console reads as modern hardware */
+  --focus: #2563eb;
+  --radius: 6px; /* crisp machined corners — 10px read as a consumer app */
 
-  /* Blurred-orb field (see .orb / ConsoleBackground). ONE pool of light, not
-     three: the console is an instrument, and an ambient wash moving under the
-     data competes with it. A single soft violet pool in the top-left gives the
-     substrate depth without ever reading as fog. */
-  --orb-1: rgba(139, 92, 246, 0.16); /* the only orb */
-  --bg-base: radial-gradient(120% 120% at 15% 0%, #f7f6ff 0%, #ececfb 45%, #e9e7f7 100%);
+  /* ONE pool of light on the bench (see .orb / ConsoleBackground). Static, and
+     cold: a violet wash under the data is the tell of every generated console. */
+  --orb-1: rgba(37, 99, 235, 0.10); /* the only orb */
+  --bg-base: radial-gradient(125% 100% at 50% -25%, #f8fbff 0%, #eef3fa 42%, #e6ecf6 100%);
 
   /* The fourth stratum (see .grain / .vignette). Grain alpha is deliberately
      near-invisible: it exists to break up banding in the big radials, and any
      value you can consciously "see" as noise is already too strong. */
-  --grain-opacity: 0.035;
-  --vignette: rgba(24, 26, 60, 0.10); /* cool shadow pulling the edges in */
+  --grain-opacity: 0.028;
+  --vignette: rgba(20, 34, 58, 0.09); /* cool shadow pulling the edges in */
 
-  /* Glow strengths — the halo behind glass panels and accent elements. */
-  --glow: 0 0 0 1px rgba(124, 58, 237, 0.06), 0 8px 30px -12px rgba(79, 70, 229, 0.35);
-  --glow-ring: rgba(124, 58, 237, 0.35);
+  /* Plate depth, stated thinly: a hairline ring, an inset top highlight that
+     reads as the panel's machined edge catching the light, and a shallow cast
+     shadow. No big halo — weight is what makes a console look cheap. */
+  --glow:
+    0 0 0 1px rgba(37, 99, 235, 0.055),
+    inset 0 1px 0 rgba(255, 255, 255, 0.9),
+    0 10px 26px -22px rgba(15, 35, 70, 0.4);
+  --glow-ring: rgba(37, 99, 235, 0.3);
 
   /* Motion tokens. Every animation in the app reads from these, so the whole
      console moves at one tempo instead of each effect inventing its own. */
@@ -165,51 +180,56 @@
 }
 
 .dark {
-  --paper: #060b18; /* deep space */
-  --paper-sunken: #030711;
-  --panel: #0b1226;
-  --panel-glass: rgba(17, 26, 51, 0.55);
-  --rule: #1e2a4a;
-  --rule-strong: #33406a;
-  --grid: #162840;
-  --ink: #e6ecff;
-  --ink-muted: #9aa8cf;
-  --ink-faint: #8b95c3; /* Lifted from #6f7eab: the violet-lit substrate now
-                           shows through the glass brighter, so the faint tier
-                           was reading 3.8:1 on a lit panel — under AA. This
-                           clears ~5.1:1 while staying dimmer than --ink-muted. */
+  /* Night = the same bench under a single cold lamp: near-black with a blue
+     cast, never pure black (pure black kills the hairlines that carry the
+     structure). */
+  --paper: #05070d;
+  --paper-sunken: #03050a;
+  --panel: #0a0f1a;
+  --panel-glass: rgba(14, 21, 34, 0.62);
+  --rule: #172033;
+  --rule-strong: #26334d;
+  --grid: #101827;
+  --ink: #eaf0fb; /* 16.8:1 on panel */
+  --ink-muted: #94a3bd; /* 7.5:1 on panel */
+  --ink-faint: #7c8aa6; /* 5.5:1 on panel — AA for 11px mono */
 
-  --primary: #818cf8;
-  --primary-hover: #a5b0ff;
-  --primary-soft: #1a2150;
-  --on-primary: #060b18;
+  --primary: #6ba6ff;
+  --primary-hover: #94beff;
+  --primary-soft: #101c31;
+  --on-primary: #04070d;
 
-  --spec-cyan: #22d3ee;
-  --spec-violet: #a78bfa;
-  --spec-magenta: #f472b6;
+  /* The beam, night calibration: the same narrow cold drift, lifted just
+     enough to glow against near-black without going neon. */
+  --spec-cyan: #2ee6d6;
+  --spec-violet: #4b9bff;
+  --spec-magenta: #8b93ff;
 
-  --critical: #fb7185;
-  --critical-soft: #2a1220;
-  --warning: #fbbf24;
-  --warning-soft: #2a2110;
-  --confirmed: #34d399;
-  --confirmed-soft: #0f2620;
-  --suppressed: #94a3b8;
-  --suppressed-soft: #161d2e;
+  --critical: #ff6a6a;
+  --critical-soft: #1f1013;
+  --warning: #ffb454;
+  --warning-soft: #201808;
+  --confirmed: #4fd1a5;
+  --confirmed-soft: #07201a;
+  --suppressed: #8b9bb4;
+  --suppressed-soft: #121a26;
 
-  --focus: #818cf8;
+  --focus: #6ba6ff;
 
-  /* Night: one violet pool in the top-left, over a near-black substrate. At
-     three orbs the field read as fog and text sat on a moving wash; one pool
-     keeps the depth and hands the screen back to the data. */
-  --orb-1: rgba(139, 92, 246, 0.22); /* the only orb */
-  --bg-base: radial-gradient(130% 120% at 18% -5%, #12102c 0%, #0a0918 45%, #05060f 100%);
+  /* One cold pool, high and centred, so the reading area sits in light. */
+  --orb-1: rgba(56, 189, 248, 0.09); /* the only orb */
+  --bg-base: radial-gradient(120% 95% at 50% -22%, #0e1626 0%, #070b13 46%, #04060b 100%);
 
-  --grain-opacity: 0.03;
-  --vignette: rgba(2, 3, 12, 0.45); /* deeper on night so the frame has volume */
+  --grain-opacity: 0.022;
+  --vignette: rgba(0, 0, 0, 0.55); /* deeper on night so the frame has volume */
 
-  --glow: 0 0 0 1px rgba(167, 139, 250, 0.10), 0 10px 40px -14px rgba(34, 211, 238, 0.35);
-  --glow-ring: rgba(167, 139, 250, 0.45);
+  /* Night plate: the ring and the top highlight do most of the work; the cast
+     shadow is almost absent because on near-black it only fogs the edge. */
+  --glow:
+    0 0 0 1px rgba(122, 162, 255, 0.07),
+    inset 0 1px 0 rgba(255, 255, 255, 0.045),
+    0 16px 34px -26px rgba(0, 0, 0, 0.95);
+  --glow-ring: rgba(75, 155, 255, 0.38);
 }
 
 /* Expose the tokens to Tailwind utilities: bg-panel, text-ink, border-rule… */
@@ -241,8 +261,9 @@
   --color-suppressed-soft: var(--suppressed-soft);
   --color-focus: var(--focus);
 
-  --font-sans: var(--font-plex-sans), ui-sans-serif, system-ui, sans-serif;
-  --font-mono: var(--font-plex-mono), ui-monospace, "SFMono-Regular", monospace;
+  --font-sans: "Data Dog HarmonyOS Sans SC", var(--font-plex-sans), "Noto Sans SC",
+    "PingFang SC", "Microsoft YaHei UI", system-ui, sans-serif;
+  --font-mono: var(--font-plex-mono), var(--font-sans), monospace;
 
   --radius-token: var(--radius);
 }
@@ -269,21 +290,22 @@
     -webkit-font-smoothing: antialiased;
   }
 
-  /* Background: a single soft pool of light (see components/ConsoleBackground).
+  /* Background: a bench under one cold lamp (see components/ConsoleBackground).
    *
    *   .console-bg   — a full-bleed fixed layer, inert to the pointer, holding
    *                   the base gradient (--bg-base).
    *   .orb          — ONE pool, drawn as a div with a RADIAL gradient
-   *                   (colour → transparent) and blur(64px), which melts the
+   *                   (colour → transparent) and blur(72px), which melts the
    *                   hard edge into a halo. Static: no float animation. A
    *                   console whose background drifts keeps pulling the eye off
-   *                   the numbers, and three orbs at once read as fog.
-   *   .console-bg::after — a faint grid on top, radially masked so it is
-   *                   strongest near the top-left and fades out — structure,
-   *                   not wallpaper.
+   *                   the numbers.
+   *   .console-bg::after — a fine GRID on top, masked to a soft radial so it is
+   *                   strongest behind the reading area and fades at the edges.
+   *                   A 32px module reads as measured graph paper; 40px read as
+   *                   wallpaper. This is the single strongest "instrument"
+   *                   cue on the page, so it is drawn once and kept quiet.
    *
-   * Everything is theme-scoped through CSS variables, so light gets a soft
-   * daylight tint and dark gets a violet-lit near-black. */
+   * Everything is theme-scoped through CSS variables. */
   .console-bg {
     position: fixed;
     inset: 0;
@@ -300,24 +322,25 @@
     background-image:
       linear-gradient(var(--grid) 1px, transparent 1px),
       linear-gradient(90deg, var(--grid) 1px, transparent 1px);
-    background-size: 40px 40px;
-    opacity: 0.22;
-    -webkit-mask-image: radial-gradient(120% 100% at 12% 0%, #000 0%, rgba(0, 0, 0, 0.35) 55%, transparent 85%);
-    mask-image: radial-gradient(120% 100% at 12% 0%, #000 0%, rgba(0, 0, 0, 0.35) 55%, transparent 85%);
+    background-size: 32px 32px;
+    opacity: 0.3;
+    -webkit-mask-image: radial-gradient(110% 90% at 50% -12%, #000 0%, rgba(0, 0, 0, 0.4) 58%, transparent 92%);
+    mask-image: radial-gradient(110% 90% at 50% -12%, #000 0%, rgba(0, 0, 0, 0.4) 58%, transparent 92%);
   }
 
   .orb {
     position: absolute;
     border-radius: 9999px;
-    filter: blur(64px);
+    filter: blur(72px);
   }
 
   .orb-1 {
-    top: -6rem;
-    left: -5rem;
-    width: 26rem;
-    height: 26rem;
-    background: radial-gradient(circle at center, var(--orb-1) 0%, transparent 70%);
+    top: -14rem;
+    left: 50%;
+    width: 44rem;
+    height: 30rem;
+    margin-left: -22rem;
+    background: radial-gradient(ellipse at center, var(--orb-1) 0%, transparent 68%);
   }
 
   /* The fourth stratum: grain, then an edge vignette. Both are inert spans (see
@@ -409,20 +432,21 @@ html.lenis body {
   font-variant-numeric: tabular-nums;
 }
 
-/* Glass face — the console panel. A translucent, blurred plate over the orb
-   field; theme-scoped through --panel-glass so light stays readable. */
+/* Glass face — the console panel. A translucent, lightly blurred plate over the
+   lamp pool. 10px / 115% (was 14px / 140%) keeps a panel crisp: heavy blur
+   makes body text sit in a smear, and a console's job is to be read. */
 @utility glass {
   background: var(--panel-glass);
-  -webkit-backdrop-filter: blur(14px) saturate(140%);
-  backdrop-filter: blur(14px) saturate(140%);
+  -webkit-backdrop-filter: blur(10px) saturate(115%);
+  backdrop-filter: blur(10px) saturate(115%);
 }
 
-/* Halo behind a panel or a focused element. */
+/* Plate depth: the thin ring + inset top highlight + shallow cast (--glow). */
 @utility glow {
   box-shadow: var(--glow);
 }
 
-/* The spectrum as text (used sparingly — the wordmark, one hero number). */
+/* The beam as text (used sparingly — the wordmark, one hero number). */
 @utility text-spectrum {
   background-image: linear-gradient(100deg, var(--spec-cyan), var(--spec-violet) 55%, var(--spec-magenta));
   -webkit-background-clip: text;
@@ -430,9 +454,12 @@ html.lenis body {
   color: transparent;
 }
 
-/* The spectrum as a surface (the primary button's fill). */
+/* The beam as a surface (the primary button's fill). The fill is a near-flat
+   azure with a slight temperature shift, NOT a saturated gradient block: a
+   primary button that looks like a paint chip pulls weight away from the data.
+   The glow that marks it lives in the button's own box-shadow. */
 @utility bg-spectrum {
-  background-image: linear-gradient(100deg, var(--spec-violet), var(--spec-magenta));
+  background-image: linear-gradient(180deg, var(--spec-violet), var(--primary-hover));
 }
 
 /* Loading placeholder: a faint plate with a spectrum sheen sweeping across. */
@@ -470,19 +497,21 @@ html.lenis body {
  * selection button, collapsing it to 2px × 0px — the row could not be clicked
  * in a real browser (caught by Playwright, not jsdom). */
 
-/* A panel that leans toward the pointer: its hairline border warms to the
- * spectrum on hover. The border stays a real 1px border (so layout never
- * shifts); hover only changes its colour and adds the halo. */
+/* A panel that leans toward the pointer: its hairline ring shifts to the beam
+ * on hover, and the inset highlight brightens. The border stays a real 1px
+ * border (so layout never shifts); hover only changes its colour — no lift,
+ * no scale. On a precision bench, a card that jumps is a card that looks cheap. */
 .lift {
   transition:
     border-color var(--dur-2) var(--ease-out-expo),
-    box-shadow var(--dur-2) var(--ease-out-expo),
-    transform var(--dur-2) var(--ease-out-expo);
+    box-shadow var(--dur-2) var(--ease-out-expo);
 }
 
 .lift:hover {
-  border-color: color-mix(in srgb, var(--spec-violet) 55%, var(--rule));
-  box-shadow: var(--glow), 0 18px 50px -24px var(--glow-ring);
+  border-color: color-mix(in srgb, var(--primary) 34%, var(--rule));
+  box-shadow:
+    var(--glow),
+    0 0 0 1px color-mix(in srgb, var(--primary) 14%, transparent);
 }
 
 /* ------------------------------------------------- section ornament (分区) *
@@ -503,32 +532,34 @@ html.lenis body {
   position: absolute;
   left: 0;
   top: 50%;
-  height: 1.1em;
-  width: 3px;
+  height: 1.15em;
+  width: 2px;
   transform: translateY(-50%);
   border-radius: 9999px;
   background-image: linear-gradient(180deg, var(--spec-cyan), var(--spec-violet) 60%, var(--spec-magenta));
+  opacity: 0.85;
 }
 
 /* An instrument label: mono, tabular, small — the metric's name above its
- * value. Not ALL-CAPS and not letter-spaced (both are template tells); the mono
- * face alone marks it as a field name rather than prose. */
+ * value. Not ALL-CAPS (a template tell), but it does carry a hair of tracking:
+ * at 11px on a cold substrate, Chinese glyphs otherwise clump and the label
+ * stops separating from the value beneath it. */
 @utility eyebrow {
   font-family: var(--font-mono);
   font-size: 11px;
-  letter-spacing: 0;
+  letter-spacing: 0.02em;
   color: var(--ink-muted);
 }
 
 /* A segment divider used INSIDE a panel body to part sub-sections. A hairline
- * with a spectrum seed at the left — structure you can read, not a rule you
+ * with a cold seed at the left — structure you can read, not a rule you
  * scroll past. */
 @utility seg-rule {
   height: 1px;
   background: linear-gradient(
     90deg,
-    var(--spec-violet) 0,
-    color-mix(in srgb, var(--rule) 70%, transparent) 18%,
+    color-mix(in srgb, var(--primary) 40%, transparent) 0,
+    color-mix(in srgb, var(--rule) 75%, transparent) 14%,
     transparent 100%
   );
 }
@@ -681,366 +712,4 @@ html.lenis body {
     var(--warning) 0 1.5px,
     transparent 1.5px 5px
   );
-}
-
-/* ==================================================== 苹果风：页面作用域 *
- *
- * 用法：给某个路由的根节点加 `.apple-ui`，该路由整棵子树切换到克制版外观；
- * 没挂这个类的页面渲染结果**一点不变**。这样做是为了先在一页上验收——
- * 推广的动作只是把类名加到其它页的根节点，不需要再动样式。
- *
- * 为什么是"换变量"而不是"逐个改组件"：组件里写的都是 bg-panel / text-ink /
- * border-rule 这类语义类，它们的色值来自 `--panel` / `--ink` / `--rule`。
- * 在作用域里重定义这几个变量，整棵子树（包括我没有逐个碰过的子组件）一起
- * 换面，也就不存在"这张卡片改了、那张忘了"的半截状态。
- *
- * 苹果风在这里的具体含义，逐条对着"原来花哨在哪"：
- *   毛玻璃 + 饱和 140%   → 实底卡片 + 1px 发丝边
- *   紫色光晕 / 光晕环     → 一层很浅的中性投影（只为分层级，不该被看见）
- *   面板顶部流光条        → 去掉
- *   标题左侧三段彩条      → 去掉；层级靠字号和字重，不靠装饰
- *   悬停边框染紫          → 悬停只轻微加深投影
- *   数字下的彩色短线      → 去掉；数字本身已经带色
- *   光晕点 / 光晕胶囊     → 去掉，实心点即可
- *   紫色点云 / 噪点 / 暗角 → 去掉，换成一块中性浅底
- * 品牌色留着，但只出现在该被看见的地方：主数字、状态语义、链接。
- *
- * 一处必须成对改的坑：`--radius-token: var(--radius)` 是在 `:root` 上求值的
- * （自定义属性里的 var() 在声明它的元素上就替换掉了），所以只改 `.apple-ui`
- * 的 `--radius` 动不了那些写 `rounded-[var(--radius-token)]` 的地方。两个都设。
- * ---------------------------------------------------------------------- */
-
-/* 令牌挂在 `html:has(.apple-ui)` 上而不是 `.apple-ui` 本身：顶栏、移动端导航、
-   底板 `.console-bg` 都渲染在路由子树之外（布局里），只有挂到 html 这一层，
-   它们才继承得到同一套值。挂载点仍然是页面根节点上的那个类名。 */
-html:has(.apple-ui) {
-  /* 表面：不是一块灰。瓷器白——顶部略暖、底部略冷，卡片浮在这层上才有材质感。
-     纯 #f5f5f7 会把整个控制台压成一张纸，深浅关系全靠投影硬撑，看着廉价。 */
-  --paper: #f0f1f7;
-  --paper-sunken: #e5e7f0;
-
-  /* 卡片是"双色面"：顶部比底部亮一点，模拟一块受光的实体表面。
-     --panel 仍是纯色，给那些只能用单色的地方（表格吸顶、下拉）兜底。 */
-  --panel: #ffffff;
-  --panel-glass: #ffffff;
-  --panel-top: #ffffff;
-  --panel-bot: #f7f8fd;
-  --panel-quiet: color-mix(in srgb, #ffffff 62%, transparent);
-  /* 顶部一道内高光 = 抛光过的棱；底部一道内阴影 = 有厚度。两者都极淡。 */
-  --panel-sheen: rgba(255, 255, 255, 0.95);
-  --panel-shade: rgba(23, 26, 54, 0.035);
-
-  --rule: rgba(23, 26, 54, 0.075);
-  --rule-strong: rgba(23, 26, 54, 0.15);
-  --grid: rgba(23, 26, 54, 0.055);
-
-  --ink: #16171d;
-  --ink-muted: #5f6271;
-  --ink-faint: #8a8d9c;
-
-  --primary-soft: #edebfd;
-
-  --radius: 18px;
-  --radius-token: 18px;
-
-  /* 环境光：三层不同色相的光斑 + 一道底色渐变。这是"背景有层次"的来源，
-     不是装饰——它们的位置和色相决定了整个页面是冷、是暖、是未来还是办公。 */
-  --wash-top: #fbfbfe;
-  --wash-bot: #eaecf5;
-  --ambient-1: rgba(124, 58, 237, 0.14); /* 左上：紫，主光 */
-  --ambient-2: rgba(6, 182, 212, 0.09); /* 右上：青，冷调补光 */
-  --ambient-3: rgba(219, 39, 119, 0.07); /* 右下：品红，暖调收口 */
-  --grain-opacity: 0.028;
-
-  /* 光晕环归零：还留在样式里的 `shadow-[…var(--glow-ring)]` 会自动失效，
-     不必去组件里挨个删。 */
-  --glow-ring: transparent;
-  --glow: var(--apple-shadow);
-
-  /* 四层投影，这是苹果那套"阴影是材质的一部分"的写法：
-     第 1 层贴地（1px，几乎看不见，只负责让卡片离开纸面），
-     第 2 层近影（4px），第 3 层中影（12px），第 4 层大气层（32px）。
-     单层大投影会发灰；四层叠出来的是"悬浮"，不是"脏"。 */
-  --apple-shadow:
-    0 1px 1px rgba(20, 22, 48, 0.035), 0 4px 8px -3px rgba(20, 22, 48, 0.05),
-    0 12px 26px -12px rgba(20, 22, 48, 0.1), 0 32px 64px -34px rgba(20, 22, 48, 0.2);
-  --apple-shadow-hover:
-    0 1px 1px rgba(20, 22, 48, 0.04), 0 6px 12px -4px rgba(20, 22, 48, 0.07),
-    0 18px 36px -16px rgba(20, 22, 48, 0.14), 0 44px 80px -40px rgba(20, 22, 48, 0.26);
-}
-
-.dark:has(.apple-ui) {
-  /* 近黑但不纯黑：留一点点蓝，卡片才浮得起来。纯 #000 只能靠投影分级，
-     在没有环境光的暗面上，投影几乎不可见。 */
-  --paper: #06070d;
-  --paper-sunken: #12141d;
-
-  --panel: #171922;
-  --panel-glass: #171922;
-  --panel-top: #1c1f2a;
-  --panel-bot: #14161e;
-  --panel-quiet: color-mix(in srgb, #1b1e29 58%, transparent);
-  --panel-sheen: rgba(255, 255, 255, 0.075);
-  --panel-shade: rgba(0, 0, 0, 0.35);
-
-  --rule: rgba(255, 255, 255, 0.085);
-  --rule-strong: rgba(255, 255, 255, 0.15);
-  --grid: rgba(180, 205, 255, 0.05);
-
-  --ink: #f2f3f7;
-  --ink-muted: #9a9dab;
-  --ink-faint: #7c7f8e;
-
-  --primary-soft: #221d3c;
-
-  /* 暗色才是这套样式的展示面：紫光要够亮够饱和（这是产品方明确要过的），
-     青和品红只做边缘的色温变化，让人感觉背景有空间，说不出是哪个颜色。 */
-  --wash-top: #0b0d17;
-  --wash-bot: #04050a;
-  --ambient-1: rgba(139, 92, 246, 0.38);
-  --ambient-2: rgba(34, 211, 238, 0.12);
-  --ambient-3: rgba(219, 39, 119, 0.17);
-  --grain-opacity: 0.03;
-
-  --glow: var(--apple-shadow);
-  --apple-shadow:
-    0 1px 1px rgba(0, 0, 0, 0.45), 0 6px 14px -6px rgba(0, 0, 0, 0.55),
-    0 20px 40px -20px rgba(0, 0, 0, 0.7), 0 48px 88px -48px rgba(0, 0, 0, 0.85);
-  --apple-shadow-hover:
-    0 1px 1px rgba(0, 0, 0, 0.5), 0 10px 20px -8px rgba(0, 0, 0, 0.6),
-    0 28px 52px -24px rgba(0, 0, 0, 0.75), 0 60px 100px -52px rgba(0, 0, 0, 0.9);
-}
-
-/* 底板：`ConsoleBackground` 渲染在根布局里、不在路由子树内，所以作用域选择器
-   够不着它。用 `:has()` 从页面根节点反查。
- *
- * 这里不再"换成一块纯色"——那是上一版的错，页面塌成一张纸。改成**一层底色
- * 渐变 + 三层不同色相的环境光**：左上紫（主光）、右上青（冷调补光）、右下品红
- * （暖调收口）。三层叠起来背景才有纵深，而不会看出"这是哪一块颜色"。
- *
- * `.orb` 关掉：它模糊得很重（64px），叠在环境光上会糊成一团雾，且只能有一个
- * 色相。环境光用更干净的多重径向渐变替掉它。
- *
- * 噪点和暗角留着——这两个不是装饰，是**材质**：噪点消除大面积渐变的色带，
- * 暗角让画面有画框般的收口。轻奢感有一半来自这种"印出来的纸"的质感。
- * 网格也留着，压到极淡：它是仪表盘的技术骨架，一根都看不见时页面会显得
- * 太"软件"了。 */
-html:has(.apple-ui) .console-bg {
-  background-color: var(--paper);
-  background-image:
-    radial-gradient(88% 66% at 6% -12%, var(--ambient-1) 0%, transparent 62%),
-    radial-gradient(66% 58% at 102% -6%, var(--ambient-2) 0%, transparent 58%),
-    radial-gradient(78% 68% at 84% 110%, var(--ambient-3) 0%, transparent 64%),
-    linear-gradient(180deg, var(--wash-top) 0%, var(--wash-bot) 100%);
-}
-html:has(.apple-ui) .orb {
-  display: none;
-}
-html:has(.apple-ui) .console-bg::after {
-  opacity: 0.16;
-}
-
-/* 顶栏与移动端导航同样在路由子树之外（AppShell 渲染在布局里），
-   不跟着换就会出现"苹果卡片 + 紫色毛玻璃顶栏"的割裂。用同一个 :has()
-   从页面根节点反查。等这套样式推广到其它页时，这些规则自然一起生效。 */
-html:has(.apple-ui) header.glass,
-html:has(.apple-ui) nav.glass {
-  background: color-mix(in srgb, var(--panel) 72%, transparent);
-  -webkit-backdrop-filter: saturate(200%) blur(24px);
-  backdrop-filter: saturate(200%) blur(24px);
-}
-html:has(.apple-ui) header.glass {
-  border-bottom-color: var(--rule);
-  /* 顶栏不是"一条灰线"，是一块悬在内容上方的玻璃：底部一道内高光 + 一层
-     向下的柔影，滚动时内容从它下面经过会有明确的层次，而不是贴在顶上。 */
-  box-shadow:
-    inset 0 1px 0 0 var(--panel-sheen),
-    0 1px 0 var(--rule),
-    0 12px 28px -22px rgba(20, 22, 48, 0.45);
-}
-
-/* 侧栏当前项：不做成一块灰底（那是设置页的做法）。改成"玻璃胶囊"：
-   一层很淡的紫、一根左侧指示条、一点点向内的光。选中态要被看见，
-   但不要靠高饱和色块喊出来。 */
-html:has(.apple-ui) nav[aria-label="主导航"][class*="w-52"] a[aria-current="page"] {
-  border-left-color: var(--primary);
-  background: linear-gradient(
-    90deg,
-    color-mix(in srgb, var(--primary) 13%, transparent),
-    color-mix(in srgb, var(--primary) 4%, transparent)
-  );
-  color: var(--ink);
-  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--primary) 14%, transparent);
-}
-/* 移动端导航当前项：同样的胶囊语言。 */
-html:has(.apple-ui) nav.glass a[aria-current="page"] {
-  background-image: linear-gradient(
-    100deg,
-    color-mix(in srgb, var(--primary) 22%, transparent),
-    color-mix(in srgb, var(--primary) 10%, transparent)
-  );
-  background-color: transparent;
-  color: var(--ink);
-  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--primary) 20%, transparent);
-}
-html:has(.apple-ui) nav.glass a[aria-current="page"] > span {
-  display: none;
-}
-
-/* 卡片：不用毛玻璃——模糊在这里没有信息量。改成一整块受光的实体面：
-   - 面本身是自上而下极淡的渐变（顶部亮、底部沉），这是材质感的来源；
-   - 顶部一道 1px 内高光，像抛光边缘被光扫到；
-   - 底部一道内阴影，给这块面厚度。
-   外框不在这里画：Panel 本身带 `border border-rule`，再加一圈 `0 0 0 1px`
-   会叠成 2px，看着像加了粗。投影变量 --apple-shadow 是四层的，见上方注释。 */
-.apple-ui .glass,
-.apple-ui .glow {
-  background-color: var(--panel);
-  background-image: linear-gradient(180deg, var(--panel-top), var(--panel-bot));
-  -webkit-backdrop-filter: none;
-  backdrop-filter: none;
-  box-shadow:
-    inset 0 1px 0 0 var(--panel-sheen),
-    inset 0 -1px 0 0 var(--panel-shade),
-    var(--apple-shadow);
-}
-
-/* 一个可以点的"卡片按钮"：实底 + 发丝边 + 浅投影，悬停把投影推深一格。
-   不写成 `shadow-[var(--apple-shadow)]`：Tailwind v4 的 shadow 工具类生成的
-   是 `box-shadow: var(--tw-inset-shadow), …, var(--tw-shadow)` 一串占位符，
-   直接塞自定义值进去会被相邻的空占位符冲成全透明（实测如此）。 */
-/* card-link 没有 border 类，所以这里的 `0 0 0 1px` 不是重复，是它的外框。 */
-.apple-ui .card-link {
-  background-color: var(--panel);
-  background-image: linear-gradient(180deg, var(--panel-top), var(--panel-bot));
-  box-shadow:
-    inset 0 1px 0 0 var(--panel-sheen),
-    0 0 0 1px var(--rule),
-    var(--apple-shadow);
-  transition:
-    box-shadow var(--dur-1) var(--ease-out-expo),
-    transform var(--dur-1) var(--ease-out-expo);
-}
-.apple-ui .card-link:hover {
-  transform: translateY(-1px);
-  box-shadow:
-    inset 0 1px 0 0 var(--panel-sheen),
-    0 0 0 1px color-mix(in srgb, var(--primary) 30%, var(--rule)),
-    var(--apple-shadow-hover);
-}
-
-/* quiet 面板（`bg-panel/40` + `ring-rule/40`）在苹果风底下会散掉：底色和
-   边框都乘了 40% 透明，浅灰底上分不清面板从哪开始。
-   这里不把它做成白卡——quiet 的语义是"次要"，做成和主卡一样实就毁了层级。
-   改成一层很淡的玻璃面：有边界、有内高光，但明显低于主卡。 */
-.apple-ui section[class*="ring-rule/40"] {
-  background-color: var(--panel-quiet);
-  -webkit-backdrop-filter: blur(12px) saturate(150%);
-  backdrop-filter: blur(12px) saturate(150%);
-  /* 直接写 box-shadow 而不是改 --tw-ring-color：Tailwind 的 ring 是一串
-     box-shadow，本文件又会在别处改写同一个属性，写死一根明确的边更好推。 */
-  box-shadow:
-    inset 0 1px 0 0 var(--panel-sheen),
-    0 0 0 1px var(--rule);
-}
-
-/* 悬停只把投影推深一格；边框不染色。 */
-.apple-ui .lift:hover {
-  border-color: var(--rule);
-  box-shadow:
-    inset 0 1px 0 0 var(--panel-sheen),
-    inset 0 -1px 0 0 var(--panel-shade),
-    var(--apple-shadow-hover);
-}
-
-.apple-ui [data-panel-shimmer] {
-  display: none;
-}
-
-/* 标题左侧的三段彩条去掉，同时撤掉为它留的 10px 左内边距——否则标题会比
-   正文缩进一截，看起来像是漏了图标。 */
-.apple-ui .panel-rake::before {
-  display: none;
-}
-.apple-ui .panel-rake {
-  padding-left: 0;
-}
-
-/* 面板标题：靠字重和字距立层级，不靠装饰。负字距是"精密"的来源——
-   苹果的标题几乎都带一点负字距，它让大字看起来是被设计过的，不是被放大的。 */
-.apple-ui header h2 {
-  font-size: 15px;
-  font-weight: 600;
-  letter-spacing: -0.014em;
-  color: var(--ink);
-}
-.apple-ui header p {
-  font-size: 12.5px;
-  letter-spacing: -0.005em;
-  color: var(--ink-muted);
-}
-
-/* 标签：无衬线、小、微正字距。正字距配小字号是"铭牌"的感觉（仪表上的刻字），
-   和标题的负字距形成对比，层级因此不用靠颜色区分。 */
-.apple-ui .eyebrow {
-  font-family: var(--font-sans);
-  font-size: 11.5px;
-  font-weight: 500;
-  letter-spacing: 0.03em;
-  color: var(--ink-muted);
-}
-
-/* 主数字：负字距收到 -0.04em，再加一层同色、极淡、大半径的辉光。
-   辉光不是"发光特效"，是让这个数字看起来是**被照亮的**而不是印上去的——
-   深色底上尤其明显，这是这套样式里最贵的一笔。alpha 必须很低（0.22），
-   高了就变成霓虹灯。 */
-.apple-ui [data-metric-hero] span.reading {
-  font-size: 58px;
-  letter-spacing: -0.04em;
-  text-shadow: 0 0 34px color-mix(in srgb, currentColor 22%, transparent);
-}
-
-/* 数字下的色标：之前整条去掉了，理由是"颜色已经在数字上，说两遍"。
-   现在改成 1px 的光谱细线——它不是重复信息，是**刻度**：
-   仪表盘上的每块读数下面都有一根这样的线，页面因此有一致的节奏感。
-   用渐变而不是实色，是为了让这 24px 本身也带一点纵深。 */
-.apple-ui [data-datum-bar] {
-  height: 1.5px;
-  border-radius: 9999px;
-  background-color: transparent;
-  background-image: linear-gradient(
-    90deg,
-    color-mix(in srgb, var(--spec-cyan) 85%, transparent),
-    color-mix(in srgb, var(--spec-violet) 90%, transparent) 55%,
-    color-mix(in srgb, var(--spec-magenta) 80%, transparent)
-  );
-  opacity: 0.9;
-}
-
-/* 状态机：导轨不从"彩色光谱"退回"死灰线"——那是两个极端。折中是把它压到
-   很低不透明度的光谱渐变：远看是一根中性的细线，近看才认出方向。
-   实心点的光晕仍然去掉（在深色卡片上会糊成一团）。 */
-.apple-ui [data-state-rail] {
-  background-image: linear-gradient(
-    90deg,
-    color-mix(in srgb, var(--spec-cyan) 30%, transparent),
-    color-mix(in srgb, var(--spec-violet) 34%, transparent) 50%,
-    color-mix(in srgb, var(--spec-magenta) 28%, transparent)
-  );
-  background-color: transparent;
-}
-/* `!important` 在这里是必要的而不是偷懒：实心点的光晕写成了行内 style
- * （`boxShadow: 0 0 10px -1px currentColor`），行内样式的优先级高于任何
- * 选择器，不加 `!important` 关不掉。改行内样式要动共享组件里跟本页无关的
- * 分支，代价更大。 */
-.apple-ui [data-dot] {
-  box-shadow: none !important;
-}
-.apple-ui [data-state-pill] {
-  box-shadow: none;
-}
-
-/* 展开用的过渡比原来的入场编排安静：卡片不依次升起，直接到位。 */
-.apple-ui.stagger > * {
-  animation: none;
 }

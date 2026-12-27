@@ -1,5 +1,8 @@
 "use client";
 
+import { PageHeading, StatGrid, ViewTabs } from "@/components/Workspace";
+import { ConsoleIcon } from "@/components/ConsoleIcon";
+import Link from "next/link";
 import { useMemo, useState } from "react";
 
 import {
@@ -11,13 +14,12 @@ import {
   SkeletonRows,
   ErrorState,
   Badge,
-  Toolbar,
   PendingSlot,
 } from "@/components/ui/primitives";
 import { TechValue } from "@/components/tech";
 import { useCandidates } from "@/lib/api/queries";
 import { humanize, technicalLine } from "@/lib/errors";
-import { componentLabel } from "@/lib/domain";
+import { componentLabel, formatTime } from "@/lib/domain";
 import { operatorName } from "@/lib/vocabulary";
 import type { PageParams } from "@/lib/api/types";
 
@@ -41,7 +43,13 @@ export default function OperatorsPage() {
   const operators = useMemo(() => {
     const map = new Map<
       string,
-      { id: string; version: string; components: Set<string>; count: number; lastWindow: string }
+      {
+        id: string;
+        version: string;
+        components: Set<string>;
+        count: number;
+        lastWindow: string;
+      }
     >();
     for (const c of q.data?.items ?? []) {
       const [id, version] = splitProvenance(c.detector_provenance);
@@ -63,125 +71,155 @@ export default function OperatorsPage() {
 
   const totalFired = operators.reduce((n, o) => n + o.count, 0);
 
+  const [tab, setTab] = useState("activity");
+  const items = q.data?.items;
   return (
-    <div className="apple-ui stagger space-y-5">
-      <header>
-        <h1 className="text-lg font-semibold text-ink">算子控制面</h1>
-        <p className="mt-1 text-sm text-ink-muted">
-          观测已触发算子的行为；注册、审计与灰度（P4）接入后在此接管。
-        </p>
-      </header>
-
-      {/* Derived metric row — real, from live candidate provenance. */}
-      <section className="grid grid-cols-1 gap-3 sm:grid-cols-3">
-        <Panel className="px-4 py-3">
-          <div className="text-xs font-medium text-ink-muted">已触发算子</div>
-          <div className="reading mt-1.5 text-[26px] font-semibold leading-none text-primary">
-            {q.isPending ? "—" : operators.length}
-          </div>
-          <div className="mt-1.5 text-xs text-ink-faint">去重后（id:version）</div>
+    <div>
+      <PageHeading icon="code" title="算子控制面" hint="查看算子触发情况，管理注册版本与灰度发布">
+        <button type="button" onClick={() => void q.refetch()} disabled={q.isFetching}>
+          <ConsoleIcon name="refresh" />
+          刷新
+        </button>
+        <Link href="/investigate">
+          <ConsoleIcon name="search" />
+          查看候选
+        </Link>
+      </PageHeading>
+      <ViewTabs
+        label="算子视图"
+        active={tab}
+        onChange={setTab}
+        items={[
+          ["activity", "触发概览"],
+          ["registry", "注册与灰度"],
+        ]}
+      />
+      <div className="dd-overview" hidden={tab !== "activity"}>
+        <StatGrid motifs={["orbit", "signal", "prism", "layers"]}
+          cards={[
+            ["code", "已触发算子", items && operators.length, "按标识与版本去重"],
+            ["monitor", "触发总次数", items && totalFired, "当前候选样本"],
+            [
+              "device",
+              "涉及部件",
+              items && new Set(items.map((c) => c.component_ref)).size,
+              "按部件标识去重",
+            ],
+            [
+              "chart",
+              "单项最高触发",
+              items && (operators[0]?.count ?? 0),
+              "同一算子版本",
+            ],
+          ]}
+        />
+        {/* Real, derivable table. */}
+        <Panel
+          title="触发过的算子"
+          subtitle={
+            q.data
+              ? `统计 ${q.data.items.length} 条候选中的触发记录，最多读取 200 条`
+              : q.isError
+                ? "读取失败"
+                : "加载中"
+          }
+        >
+          {q.isPending ? (
+            <SkeletonRows rows={4} />
+          ) : q.isError ? (
+            <ErrorState
+              {...humanize(q.error)}
+              technical={technicalLine(q.error)}
+              onRetry={() => q.refetch()}
+            />
+          ) : operators.length === 0 ? (
+            <EmptyState
+              title="暂无算子触发记录"
+              hint="当候选产生时，其检测算子的溯源信息会记录在这里。先在仪表盘确认服务收到了日志。"
+            />
+          ) : (
+            <>
+              <DataTable
+                className="dd-record-table"
+                head={
+                  <>
+                    <Th sticky>算子</Th>
+                    <Th>版本</Th>
+                    <Th numeric>触发次数</Th>
+                    <Th>涉及部件</Th>
+                    <Th>最近窗口</Th>
+                  </>
+                }
+              >
+                {operators.map((op) => (
+                  <tr
+                    key={`${op.id}:${op.version}`}
+                    className="group border-rule border-b"
+                  >
+                    <Td sticky className="max-w-72">
+                      <span className="text-ink text-sm">{operatorName(op.id)}</span>
+                      <TechValue value={op.id} label="算子标识" className="ml-1.5" />
+                    </Td>
+                    <Td className="whitespace-nowrap">
+                      <span className="dd-record-label">版本</span>
+                      {op.version === "—" ? (
+                        "—"
+                      ) : (
+                        <Badge tone="primary">v{op.version}</Badge>
+                      )}
+                    </Td>
+                    <Td numeric>
+                      <span className="dd-record-label">触发次数</span>
+                      <div className="dd-breakdown">
+                        <span aria-hidden>
+                          <i style={{ width: (100 * op.count) / totalFired + "%" }} />
+                        </span>
+                        {op.count}
+                      </div>
+                    </Td>
+                    <Td className="min-w-44">
+                      <span className="dd-record-label">涉及部件</span>
+                      <span className="text-ink-muted text-xs">
+                        {[...op.components].map((c) => componentLabel(c)).join("、")}
+                      </span>
+                    </Td>
+                    <Td>
+                      <span className="dd-record-label">最近窗口</span>
+                      <span className="reading text-ink-muted text-xs whitespace-nowrap">
+                        {formatTime(op.lastWindow || null)}
+                      </span>
+                    </Td>
+                  </tr>
+                ))}
+              </DataTable>
+            </>
+          )}
         </Panel>
-        <Panel className="px-4 py-3">
-          <div className="text-xs font-medium text-ink-muted">触发总次数</div>
-          <div className="reading mt-1.5 text-[26px] font-semibold leading-none text-ink">
-            {q.isPending ? "—" : totalFired}
-          </div>
-          <div className="mt-1.5 text-xs text-ink-faint">候选算子溯源累计</div>
-        </Panel>
-        <Panel className="px-4 py-3">
-          <div className="flex items-center gap-2">
-            <div className="text-xs font-medium text-ink-muted">注册算子总数</div>
-            <Badge tone="warning">P4 未实现</Badge>
-          </div>
-          <div className="reading mt-1.5 text-[26px] font-semibold leading-none text-ink-faint">
-            —
-          </div>
-          <div className="mt-1.5 text-xs text-ink-faint">需算子注册表端点</div>
-        </Panel>
-      </section>
-
-      {/* Real, derivable table. */}
-      <Panel
-        title="触发过的算子"
-        subtitle={q.data ? `来自 ${q.data.count} 条候选的算子溯源` : "加载中"}
-      >
-        {q.isPending ? (
-          <SkeletonRows rows={4} />
-        ) : q.isError ? (
-          <ErrorState {...humanize(q.error)} technical={technicalLine(q.error)} onRetry={() => q.refetch()} />
-        ) : operators.length === 0 ? (
-          <EmptyState
-            title="暂无算子触发记录"
-            hint="当候选产生时，其检测算子的溯源信息会记录在这里。先在仪表盘确认服务收到了日志。"
-          />
-        ) : (
-          <>
-            <Toolbar>
-              <span className="text-xs text-ink-muted">
-                {operators.length} 个不同算子被触发
-              </span>
-              <span className="ml-auto text-[11px] text-ink-faint">
-                仅显示实际触发过的算子，非全部注册算子
-              </span>
-            </Toolbar>
-            <DataTable
-              head={
-                <>
-                  <Th sticky>算子 ID</Th>
-                  <Th>版本</Th>
-                  <Th numeric>触发次数</Th>
-                  <Th>涉及部件</Th>
-                  <Th>最近窗口</Th>
-                </>
-              }
-            >
-              {operators.map((op) => (
-                <tr key={`${op.id}:${op.version}`} className="group border-b border-rule">
-                  <Td sticky>
-                    <span className="text-sm text-ink">{operatorName(op.id)}</span>
-                    <TechValue value={op.id} label="算子标识" className="ml-1.5" />
-                  </Td>
-                  <Td>
-                    <Badge tone="primary">v{op.version}</Badge>
-                  </Td>
-                  <Td numeric>{op.count}</Td>
-                  <Td>
-                    <span className="text-xs text-ink-muted">
-                      {[...op.components].map((c) => componentLabel(c)).join("、")}
-                    </span>
-                  </Td>
-                  <Td>
-                    <span className="reading text-xs text-ink-muted">{op.lastWindow || "—"}</span>
-                  </Td>
-                </tr>
-              ))}
-            </DataTable>
-          </>
-        )}
-      </Panel>
-
-      {/* P4 plane: designed IA, standing by for the endpoint. Quiet, because
+      </div>
+      <div hidden={tab !== "registry"}>
+        {/* P4 plane: designed IA, standing by for the endpoint. Quiet, because
           nothing in it is real yet — the table above is what this page is for. */}
-      <Panel
-        variant="quiet"
-        title="算子注册与灰度"
-        subtitle="P4 平面：注册表 / 审计 / 灰度发布"
-      >
-        <div className="grid grid-cols-1 gap-3 p-4 md:grid-cols-3">
-          <PendingSlot
-            title="算子注册表"
-            will="全部注册算子及其规则、版本与启停状态。当前仅能显示实际触发过的算子。"
-          />
-          <PendingSlot
-            title="变更审计"
-            will="每次算子增删改的操作者、时间与 diff。"
-          />
-          <PendingSlot
-            title="灰度发布"
-            will="按设备/租户切分的灰度比例与生效范围。"
-          />
-        </div>
-      </Panel>
+        <Panel
+          variant="quiet"
+          title="算子注册与灰度"
+          subtitle="注册算子总数、变更审计与发布记录尚未接入"
+        >
+          <div className="grid grid-cols-1 gap-3 p-4 md:grid-cols-3">
+            <PendingSlot
+              title="算子注册表"
+              will="全部注册算子及其规则、版本与启停状态。当前仅能显示实际触发过的算子。"
+            />
+            <PendingSlot
+              title="变更审计"
+              will="每次算子增删改的操作者、时间与 diff。"
+            />
+            <PendingSlot
+              title="灰度发布"
+              will="按设备/租户切分的灰度比例与生效范围。"
+            />
+          </div>
+        </Panel>
+      </div>
     </div>
   );
 }

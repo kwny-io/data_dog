@@ -1,0 +1,21 @@
+{
+	auto_https disable_redirects
+}
+
+https://{$PILOT_HOST} {
+	tls internal
+	basic_auth bcrypt {
+		operator {$PILOT_WEB_HASH}
+	}
+	# Keep Basic authorization for Next. It supplies the tenant and key itself.
+	reverse_proxy web:3000 {
+		header_up -X-Auth-Request-User
+		header_up -X-Tenant-Id
+		header_up -X-API-Key
+	}
+}
+
+http://127.0.0.1:8080 {
+	bind 127.0.0.1
+	respond /healthz "ok" 200
+}

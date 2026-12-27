@@ -3,7 +3,7 @@
 定位
 ----
 上报闭环此前止步于 `SaaSTestAdapter`（本地测试 SaaS，仅落库审计）。本模块补上
-"最后一公里"：能发到值班人的 webhook、邮箱、或飞书/钉钉群机器人。
+"最后一公里"：能发到值班人的 webhook、邮箱、或飞书/企微/钉钉群机器人。
 
 安全底线（别让"通知"变成 SSRF 入口）
 ------------------------------------
@@ -188,28 +188,69 @@ class WebhookNotifier:
         return DeliveryResult(ok, detail=detail, receipt=receipt)
 
 
+_IM_ROBOTS = {
+    "qyapi.weixin.qq.com": "wecom",
+    "oapi.dingtalk.com": "dingtalk",
+}
+_IM_RECEIPT_LIMIT = 64 * 1024
+
+
+def _robot_error(provider: str, body: bytes) -> str:
+    """企微、钉钉只有明确返回整数 errcode=0 才算受理。不给台账传递回执原文。"""
+    invalid = f"{provider}: invalid_receipt"
+    if len(body) > _IM_RECEIPT_LIMIT:
+        return invalid
+    try:
+        data = json.loads(body.decode("utf-8"))
+    except (ValueError, RecursionError):
+        return invalid
+    code = data.get("errcode") if isinstance(data, dict) else None
+    if type(code) is not int:  # JSON false 在 Python 中也等于 0
+        return invalid
+    return "" if code == 0 else f"{provider}: business_error"
+
+
 @dataclass
 class IMNotifier:
-    """POST 到飞书/钉钉/企微群机器人 webhook（目标 URL 过 SSRF 校验）。
-
-    载荷用最常见的 `{"msg_type":"text","content":{"text": ...}}`（飞书/钉钉通用）；
-    企微略有不同但同为 text 语义，正文是人话摘要，够值班看。目标 URL 通常来自
-    `DD_IM_WEBHOOK_URL`（凭据在 URL 里）。
-    """
+    """按目标主机识别企微、钉钉，其他 IM 保留原文本协议和 HTTP 成功语义。"""
     name: str = "im"
 
     def send(self, note: Notification, *, route: Route) -> DeliveryResult:
-        target = route.target or settings.im_webhook_url()
-        if not target:
-            return DeliveryResult(False, detail="no_target: 未配 IM webhook URL")
-        ok, reason = _target_allowed(target)
-        if not ok:
-            return DeliveryResult(False, detail=f"target_denied: {reason}")
-        payload = {"msg_type": "text",
-                   "content": {"text": f"{note.subject}\n{note.body}"}}
-        ok, detail, receipt = _post_json(
-            target, payload, timeout_s=settings.notify_http_timeout_s())
-        return DeliveryResult(ok, detail=detail, receipt=receipt)
+        try:
+            target = route.target or settings.im_webhook_url()
+            if not target:
+                return DeliveryResult(False, detail="no_target: 未配 IM webhook URL")
+            allowed, _ = _target_allowed(target)
+            if not allowed:
+                return DeliveryResult(False, detail="target_denied: IM")
+
+            host = (urlparse(target).hostname or "").rstrip(".")
+            provider = _IM_ROBOTS.get(host)
+            text = f"{note.subject}\n{note.body}"
+            if provider:
+                payload = {"msgtype": "text", "text": {"content": text}}
+            else:
+                payload = {"msg_type": "text", "content": {"text": text}}
+
+            # 机器人 URL 含凭据，禁止任何跳转。多读一个字节以识别被截断的回执。
+            res = safe_request(
+                target, method="POST", data=json.dumps(payload, ensure_ascii=False).encode("utf-8"),
+                headers={"Content-Type": "application/json"},
+                timeout_s=settings.notify_http_timeout_s(), max_redirects=0,
+                max_bytes=_IM_RECEIPT_LIMIT + 1, allow_private=settings.notify_allow_private_targets(),
+            )
+            if not res.ok:
+                if res.status:
+                    return DeliveryResult(False, detail=f"HTTP {res.status}", receipt=f"http_{res.status}")
+                return DeliveryResult(False, detail="im_transport_error")
+            if provider:
+                error = _robot_error(provider, res.body)
+                if error:
+                    return DeliveryResult(False, detail=error)
+            return DeliveryResult(True, receipt=f"http_{res.status}")
+        except Exception:                             # noqa: BLE001
+            # 安全门、传输异常可能包含完整 URL，不能交给注册表记录异常原文。
+            return DeliveryResult(False, detail="im_delivery_error")
 
 
 @dataclass

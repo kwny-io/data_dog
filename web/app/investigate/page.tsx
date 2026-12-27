@@ -1,7 +1,9 @@
 "use client";
 
-import { useState } from "react";
 import Link from "next/link";
+import { PageHeading } from "@/components/Workspace";
+import { useState } from "react";
+import { ConsoleIcon } from "@/components/ConsoleIcon";
 
 import { CandidateList } from "@/components/CandidateList";
 import { CandidateDetail } from "@/components/CandidateDetail";
@@ -40,15 +42,12 @@ export default function InvestigatePage() {
   }
 
   return (
-    <div className="apple-ui stagger space-y-4">
-      <header>
-        <h1 className="text-lg font-semibold text-ink">调查台</h1>
-        <p className="mt-1 text-sm text-ink-muted">
-          选候选 → 看证据 → 发起 Agent 调查 → 审阅轨迹与报告。调查为同步长任务（最长 90s，可取消）。
-        </p>
-      </header>
+    <div className="stagger space-y-4">
+      <PageHeading icon="search" title="调查台" hint="选择候选异常，核对遥测证据后再发起调查">
+        <Link href="/alerts"><ConsoleIcon name="alert" />查看告警</Link>
+      </PageHeading>
 
-      <div className="grid grid-cols-1 gap-4 lg:grid-cols-[minmax(240px,300px)_1fr]">
+      <div className="dd-investigate grid grid-cols-1 items-start gap-4 lg:grid-cols-[minmax(320px,34%)_minmax(0,1fr)]">
         <CandidateList
           page={page}
           onPage={setPage}
@@ -59,21 +58,18 @@ export default function InvestigatePage() {
 
         <div className="min-w-0 space-y-4">
           {!activeId ? (
-            <Panel title="候选详情">
-              <EmptyState
-                title="从左侧选一个候选"
-                hint={
-                  <>
-                    选定后会立即显示候选详情与证据链（无需等待模型）。若没有候选，
-                    先去{" "}
-                    <Link href="/" className="text-primary hover:underline">
-                      仪表盘
-                    </Link>{" "}
-                    确认服务已收到日志。
-                  </>
-                }
-              />
-            </Panel>
+            <section className="dd-card dd-investigate-guide">
+              <span className="dd-guide-icon" aria-hidden="true" />
+              <h2>选择一条候选异常</h2>
+              <p>查看设备、部件和异常发生时的遥测数据。</p>
+              <div>
+                <span><ConsoleIcon name="monitor"/>核对证据</span>
+                <ConsoleIcon name="next" size={15}/>
+                <span><ConsoleIcon name="search"/>发起调查</span>
+                <ConsoleIcon name="next" size={15}/>
+                <span><ConsoleIcon name="archive"/>审阅报告</span>
+              </div>
+            </section>
           ) : (
             <>
               <CandidateDetail candidateId={activeId} selected={selected ?? undefined} />

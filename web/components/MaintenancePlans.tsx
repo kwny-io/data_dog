@@ -1,4 +1,5 @@
 "use client";
+import { QuietState } from "./Workspace";
 
 import { useState, type FormEvent } from "react";
 import Link from "next/link";
@@ -135,7 +136,7 @@ export function MaintenancePlans({ source }: {source: Source}) {
       </div>
       {["overdue", "due_soon"].includes(r.status) && <Review item={r} />}
     </article>)}
-    {data && !data.schedule_count && !data.warning_count && <p>暂无周期计划或待审批预警</p>}
+    {data && !data.schedule_count && !data.warning_count && <QuietState icon="time">暂无周期计划或待审批预警</QuietState>}
     {offset > 0 && <Button onClick={() => page(offset - 25)}>上一页计划</Button>}
     {data && offset + 25 < Math.max(data.warning_count, data.schedule_count) &&
       <Button onClick={() => page(offset + 25)}>下一页计划</Button>}

@@ -1,6 +1,7 @@
 import type { NextConfig } from "next";
 
 const config: NextConfig = {
+  devIndicators: false,
   reactStrictMode: true,
   // standalone output keeps the Docker image small (multi-stage build in Dockerfile)
   output: "standalone",

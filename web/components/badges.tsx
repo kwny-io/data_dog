@@ -15,12 +15,7 @@ import {
 import type { AlertSeverity, AlertState, Disposition, SeverityHint } from "@/lib/api/types";
 import clsx from "clsx";
 
-/**
- * StateBox — the state/severity marker, drawn in the same language as the
- * state-machine node: a squared, tone-bordered plate rather than a pill. The
- * box is the console's "this is a classified value" shape, so a state reads the
- * same whether it sits on the machine or in a table row.
- */
+
 function StateBox({
   tone,
   children,
@@ -36,8 +31,8 @@ function StateBox({
   return (
     <span
       className={clsx(
-        "inline-flex items-center gap-1.5 rounded-[var(--radius-token)] border px-2 py-0.5 text-xs font-semibold",
-        c.border,
+        "inline-flex items-center gap-1.5 whitespace-nowrap rounded-md px-2 py-1 text-xs font-medium",
+        c.bg,
         c.text,
       )}
     >

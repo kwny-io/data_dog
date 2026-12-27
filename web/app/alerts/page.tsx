@@ -1,11 +1,14 @@
 "use client";
 
+import { ConsoleIcon } from "@/components/ConsoleIcon";
+import Link from "next/link";
+import { PageHeading } from "@/components/Workspace";
 import { useMemo, useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { api } from "@/lib/api/client";
 import { AlertRepair } from "@/components/AlertRepair";
 
-import { Panel, DataTable, Th, Td, Toolbar, Pagination, SkeletonRows, EmptyState, ErrorState, Button, Badge, RowChevron } from "@/components/ui/primitives";
+import { Panel, DataTable, Th, Td, Pagination, SkeletonRows, EmptyState, ErrorState, Button, Badge, RowChevron } from "@/components/ui/primitives";
 import { AlertStateMachine } from "@/components/AlertStateMachine";
 import { AlertStateBadge, SeverityBadge } from "@/components/badges";
 import { CopyId, TechValue } from "@/components/tech";
@@ -31,19 +34,27 @@ export default function AlertsPage() {
     setStateFilter(state);
   }
   const rows = alerts.data?.items ?? [];
+  const counts = summary.data?.alerts_by_state;
+  const total = counts ? Object.values(counts).reduce((n, v) => n + (v ?? 0), 0) : null;
 
   const open = rows.find((a) => a.event_id === openId) ?? null;
 
   return (
-    <div className="apple-ui stagger space-y-4">
-      <header>
-        <h1 className="text-lg font-semibold text-ink">告警</h1>
-        <p className="mt-1 text-sm text-ink-muted">
-          选择待复核告警，查看调查摘要并确认故障或标记误报。
-        </p>
-      </header>
+    <div className="stagger space-y-4">
+      <PageHeading icon="alert" title="告警" hint="查看调查摘要，确认故障或标记误报">
+        <Link href="/maintenance"><ConsoleIcon name="repair" />维修工单</Link>
+      </PageHeading>
 
-      <Panel title="告警状态机" subtitle="点击状态筛选下方列表">
+      <section className="dd-card dd-alert-filters" aria-label="按状态筛选告警">
+        <div className="dd-filter-grid">
+          <FilterChip state={null} count={total} total={total} active={stateFilter === null} onClick={() => filterBy(null)} />
+          {ALERT_STATE_ORDER.map((s) => (
+            <FilterChip key={s} state={s} count={counts ? (counts[s] ?? 0) : null}
+              total={total} active={stateFilter === s} onClick={() => filterBy(s)} />
+          ))}
+        </div>
+        <details>
+          <summary>查看告警状态流转图</summary>
         {summary.isPending ? (
           <SkeletonRows rows={4} />
         ) : summary.isError ? (
@@ -55,28 +66,19 @@ export default function AlertsPage() {
             onSelect={filterBy}
           />
         )}
-      </Panel>
+        </details>
+      </section>
 
       <Panel
-        title="告警事件"
+        title={stateFilter ? ALERT_STATE_LABEL[stateFilter] + "告警" : "告警事件"}
         subtitle={alerts.data ? `共 ${alerts.data.total} 条` : "加载中"}
         actions={
           <Button size="sm" onClick={() => alerts.refetch()} disabled={alerts.isFetching}>
+            <ConsoleIcon name="refresh" size={14} />
             {alerts.isFetching ? "刷新中…" : "刷新"}
           </Button>
         }
       >
-        <Toolbar>
-          <span className="text-xs text-ink-muted">状态：</span>
-          <FilterChip active={stateFilter === null} onClick={() => filterBy(null)}>
-            全部
-          </FilterChip>
-          {ALERT_STATE_ORDER.map((s) => (
-            <FilterChip key={s} active={stateFilter === s} onClick={() => filterBy(s)}>
-              {ALERT_STATE_LABEL[s]}
-            </FilterChip>
-          ))}
-        </Toolbar>
 
         {alerts.isPending ? (
           <SkeletonRows rows={6} />
@@ -89,7 +91,7 @@ export default function AlertsPage() {
           />
         ) : (
           <>
-            <DataTable
+            <DataTable className="dd-alert-table"
               head={
                 <>
                   <Th sticky>事件 ID</Th>
@@ -97,7 +99,7 @@ export default function AlertsPage() {
                   <Th>状态</Th>
                   <Th>严重度</Th>
                   <Th numeric>置信度</Th>
-                  <Th>检测时间</Th>
+                  <Th>时间</Th>
                   <Th>操作</Th>
                 </>
               }
@@ -117,9 +119,17 @@ export default function AlertsPage() {
                   <Td>
                     <SeverityBadge severity={a.severity} />
                   </Td>
-                  <Td numeric>{a.confidence.toFixed(2)}</Td>
+                  <Td numeric>
+                    <span className="dd-confidence">
+                      <span aria-hidden="true"><i style={{ width: `${Math.min(1, Math.max(0, a.confidence)) * 100}%` }} /></span>
+                      {a.confidence.toFixed(2)}
+                    </span>
+                  </Td>
                   <Td>
-                    <span className="reading text-xs text-ink-muted">{formatTime(a.detected_at)}</span>
+                    <span className="text-xs text-ink-muted">
+                      {a.detected_at ? "检测 " : a.created_at != null ? "创建 " : ""}
+                      {formatTime(a.detected_at || a.created_at)}
+                    </span>
                   </Td>
                   <Td>
                     <Button
@@ -153,38 +163,32 @@ export default function AlertsPage() {
 }
 
 function FilterChip({
+  state,
+  count,
+  total,
   active,
   onClick,
-  children,
 }: {
+  state: AlertState | null;
+  count: number | null;
+  total: number | null;
   active: boolean;
   onClick: () => void;
-  children: React.ReactNode;
 }) {
   return (
     <button
       type="button"
       onClick={onClick}
       aria-pressed={active}
-      className={
-        "inline-flex items-center gap-1.5 rounded-[var(--radius-token)] border px-2 py-0.5 text-xs " +
-        (active
-          ? "border-primary bg-primary-soft font-medium text-primary"
-          : "border-rule-strong text-ink-muted hover:bg-paper-sunken hover:text-ink")
-      }
+      className="dd-filter"
+      data-state={state ?? "all"}
     >
-      {/* persistent selected marker, not colour alone */}
-      {active && <CheckGlyph />}
-      {children}
+      <span>{state ? ALERT_STATE_LABEL[state] : "全部"}</span>
+      <b>{count ?? "—"}</b>
+      <span className="dd-share" aria-hidden="true">
+        <i style={{ width: total && count ? `${(count / total) * 100}%` : "0%" }} />
+      </span>
     </button>
-  );
-}
-
-function CheckGlyph() {
-  return (
-    <svg width="10" height="10" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="3" aria-hidden>
-      <path d="M20 6 9 17l-5-5" />
-    </svg>
   );
 }
 
@@ -214,7 +218,7 @@ function AlertDrawer({ alert, onClose }: { alert: AlertEvent; onClose: () => voi
   const outbox = useOutbox({ status: undefined }, { limit: 500 });
 
   const related = useMemo(
-    () => (outbox.data?.items ?? []).filter((o) => o.event_id === alert.event_id),
+    () => (outbox.data?.items ?? []).filter((o) => (o.payload?.event_id || o.event_id) === alert.event_id),
     [outbox.data, alert.event_id],
   );
 
@@ -226,7 +230,7 @@ function AlertDrawer({ alert, onClose }: { alert: AlertEvent; onClose: () => voi
         onClick={onClose}
         className="drawer-scrim absolute inset-0 bg-ink/30 backdrop-blur-[2px]"
       />
-      <div className="drawer-panel glass relative ml-auto h-full w-full max-w-xl overflow-y-auto border-l border-rule-strong">
+      <div className="drawer-panel dd-alert-drawer glass relative ml-auto h-full w-full max-w-xl overflow-y-auto border-l border-rule-strong">
         <header className="glass sticky top-0 flex items-center justify-between gap-3 border-b border-rule px-5 py-3">
           <span
             aria-hidden
@@ -335,18 +339,23 @@ function AlertDrawer({ alert, onClose }: { alert: AlertEvent; onClose: () => voi
             </Section>
           )}
 
-          <Section title="投递状态" subtitle="与该告警关联的投递记录">
+          <Section title="投递状态" subtitle={outbox.data?.has_more ? "当前仅匹配最早 500 条投递记录" : "与该告警关联的投递记录"}>
             {outbox.isPending ? (
               <SkeletonRows rows={2} />
+            ) : outbox.isError ? (
+              <button type="button" className="text-sm text-primary" onClick={()=>outbox.refetch()}>
+                投递记录读取失败，点击重试
+              </button>
             ) : related.length === 0 ? (
-              <p className="text-sm text-ink-muted">没有找到与该事件关联的投递记录。</p>
+              <p className="text-sm text-ink-muted">已加载的记录中没有匹配项。</p>
             ) : (
               <ul className="space-y-1.5">
                 {related.map((o, i) => (
                   <li key={i} className="flex items-center justify-between text-sm">
-                    <code className="reading text-xs">{String(o.id ?? "—")}</code>
-                    <span className="reading text-xs text-ink-muted">
-                      {String(o.status ?? "—")} · 尝试 {String(o.attempts ?? 0)} 次
+                    <span>修订 {o.revision ?? o.payload?.event_revision ?? o.id ?? "—"}</span>
+                    <span className="text-xs text-ink-muted">尝试 {o.attempts ?? "—"} 次</span>
+                    <span className={o.status === "delivered" ? "text-confirmed" : "text-ink"}>
+                      {o.status === "delivered" ? "已投递" : o.status === "pending" ? "待投递" : o.status === "failed" ? "投递失败" : o.status ?? "—"}
                     </span>
                   </li>
                 ))}

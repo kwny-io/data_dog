@@ -2,146 +2,190 @@
 
 import Link from "next/link";
 import { usePathname } from "next/navigation";
-
+import { useEffect, useRef, useState } from "react";
 import { ThemeToggle } from "@/components/ThemeToggle";
 import { TechToggle } from "@/components/TechToggle";
 import { TenantBadge } from "@/components/TenantBadge";
 import { HealthBadge } from "@/components/HealthBadge";
 import { WarningBadge } from "@/components/FleetSummary";
 import { Logo } from "@/components/Logo";
-import clsx from "clsx";
+import { ConsoleIcon } from "./ConsoleIcon";
+import { AccountControl, AdminGate, useSiteSession } from "./AdminGate";
 
-const NAV = [
-  { href: "/", label: "仪表盘", hint: "服务健康与业务量" },
-  { href: "/devices", label: "设备", hint: "接入、回放与节点" },
-  { href: "/assets", label: "档案", hint: "设备分组与部件履历" },
-  { href: "/monitor", label: "监测", hint: "数据质量与持续预警" },
-  { href: "/maintenance", label: "维修", hint: "派工与复检" },
-  { href: "/investigate", label: "调查台", hint: "候选 → 调查 → 报告" },
-  { href: "/alerts", label: "告警", hint: "状态机与投递" },
-  { href: "/operators", label: "算子", hint: "检测算子清单" },
-  { href: "/evals", label: "评估", hint: "离线评估结果" },
+const groups = [
+  {
+    label: "工作空间",
+    items: [
+      ["/", "仪表盘", "overview"],
+      ["/investigate", "调查台", "search"],
+      ["/alerts", "告警", "alert"],
+      ["/notifications", "通知中心", "inbox"],
+    ],
+  },
+  {
+    label: "设备运维",
+    items: [
+      ["/devices", "设备", "device"],
+      ["/single-trial", "单机联调", "trial"],
+      ["/monitor", "监测", "monitor"],
+      ["/maintenance", "维修", "repair"],
+      ["/assets", "档案", "archive"],
+    ],
+  },
+  {
+    label: "分析工具",
+    items: [
+      ["/operators", "算子", "code"],
+      ["/evals", "评估", "chart"],
+    ],
+  },
 ] as const;
+const adminGroups = [
+  { label: "站点管理", items: [
+    ["/settings", "系统设置", "settings"],
+    ["/users", "用户管理", "users"],
+    ["/operations", "系统运维", "server"],
+    ["/data", "数据管理", "database"],
+  ] },
+  { label: "记录与发布", items: [
+    ["/audit", "操作日志", "log"],
+    ["/reports", "报表中心", "chart"],
+    ["/versions", "版本管理", "version"],
+  ] },
+] as const;
+const adminPages = adminGroups.flatMap((group) => [...group.items]);
+const pages = [...groups.flatMap((group) => [...group.items]), ...adminPages];
 
 export function AppShell({ children }: { children: React.ReactNode }) {
   const pathname = usePathname();
-
-  return (
-    <div className="min-h-dvh">
-      <TopBar />
-      <MobileNav pathname={pathname} />
-      <div className="mx-auto flex w-full max-w-[1600px] gap-0 px-4 lg:px-6">
-        <SideNav pathname={pathname} />
-        <main className="min-w-0 flex-1 py-5 lg:pl-6">{children}</main>
-      </div>
-    </div>
+  const session = useSiteSession();
+  const { data: account } = session;
+  const adminPage = adminPages.find(([href]) => pathname === href)?.[0].slice(1);
+  const canView = (href: string) => !account?.authenticated || account.pages.includes(href.slice(1));
+  const entry = adminPages.find(([href]) => canView(href))?.[0];
+  const selectedGroups = adminPage ? adminGroups : groups;
+  const [compact, setCompact] = useState(false);
+  const current = pages.find(
+    ([href]) => pathname === href || pathname.startsWith(href + "/"),
   );
-}
-
-function TopBar() {
+  const primaryNav = useRef<HTMLElement>(null);
+  useEffect(() => {
+    const nav = primaryNav.current;
+    if (!nav || adminPage) return;
+    function revealCurrentLink() {
+      if (!nav || nav.scrollWidth <= nav.clientWidth) return;
+      const link = nav.querySelector<HTMLElement>('[aria-current="page"]');
+      if (!link) return;
+      const item = link.getBoundingClientRect();
+      const box = nav.getBoundingClientRect();
+      if (item.left < box.left + 12 || item.right > box.right - 12) {
+        nav.scrollLeft += item.left - box.left - (box.width - item.width) / 2;
+      }
+    }
+    revealCurrentLink();
+    window.addEventListener("resize", revealCurrentLink);
+    return () => window.removeEventListener("resize", revealCurrentLink);
+  }, [adminPage, pathname]);
+  if (pathname === "/login") {
+    return (
+      <div className="dd-shell dd-sign-in">
+        <header className="dd-bar">
+          <Link href="/" aria-label="遥测故障调查台" className="dd-brand"><Logo /></Link>
+          <div className="dd-tools"><HealthBadge /><ThemeToggle /></div>
+        </header>
+        <main className="dd-main">
+          <AdminGate session={session} path={pathname}>{children}</AdminGate>
+        </main>
+      </div>
+    );
+  }
   return (
-    <header className="glass sticky top-0 z-30 border-b border-rule">
-      <span
-        aria-hidden
-        className="pointer-events-none absolute inset-x-0 bottom-[-1px] h-px bg-gradient-to-r from-transparent via-spec-violet/45 to-transparent"
-      />
-      {/* 窄屏（<sm）先让内容放得下，再谈好看：
-       *  - 标题文字收起，只留图标——中文标题没有词边界，被挤时会一个字一行，
-       *    在 `h-14` 的固定高度里直接溢出（实测 320px 下标题列高 140px）。
-       *  - "租户""技术字段"两个徽标降到小屏以下：它们的信息在调查台页内仍可读到，
-       *    而"就绪"是值班时会一眼扫的状态，必须留着。
-       * 这里是 `gap-2` 而不是 `gap-4`：四件控件本身已经带了 2 的间距，
-       * 再叠一个大间距，窄屏必然超宽。 */}
-      <div className="mx-auto flex h-14 w-full max-w-[1600px] items-center gap-2 px-4 sm:gap-4 lg:px-6">
-        <Link href="/" aria-label="遥测故障调查台" className="shrink-0">
+    <div className="dd-shell" data-compact={compact} data-workspace={adminPage ? "admin" : "business"}>
+      <aside className="dd-side">
+        <Link href="/" aria-label="遥测故障调查台" className="dd-brand">
           <Logo />
         </Link>
-        <div className="ml-auto flex shrink-0 items-center gap-2">
-          <span className="hidden sm:inline-flex">
-            <TenantBadge />
-          </span>
-          <span className="hidden sm:inline-flex">
-            <TechToggle />
-          </span>
-          <WarningBadge />
-          <HealthBadge />
-          <ThemeToggle />
+        <nav ref={primaryNav} aria-label="主导航">
+          {selectedGroups.map((group) => (
+            (!adminPage || group.items.some(([href]) => canView(href))) &&
+            <div key={group.label} className="dd-group">
+              <p>{group.label}</p>
+              {group.items.map(([href, label, icon]) => (!adminPage || canView(href)) && (
+                <Link
+                  key={href}
+                  href={href}
+                  title={label}
+                  aria-label={label}
+                  aria-current={current?.[0] === href ? "page" : undefined}
+                >
+                  <ConsoleIcon name={icon} size={19} />
+                  <span>{label}</span>
+                </Link>
+              ))}
+            </div>
+          ))}
+          {(adminPage || entry) && <div className="dd-group dd-switch">
+            <Link href={adminPage ? "/" : entry!} title={adminPage ? "返回业务控制台" : "管理中心"}
+              aria-label={adminPage ? "返回业务控制台" : "管理中心"}>
+              <ConsoleIcon name={adminPage ? "overview" : "settings"} size={19} />
+              <span>{adminPage ? "业务控制台" : "管理中心"}</span>
+              <ConsoleIcon name="next" size={15} />
+            </Link>
+          </div>}
+        </nav>
+        {account?.authenticated && <AccountControl account={account} />}
+      </aside>
+      <header className="dd-bar">
+        <div className="dd-crumb">
+          <button
+            className="dd-collapse"
+            type="button"
+            onClick={() => setCompact(!compact)}
+            aria-expanded={!compact}
+            aria-label={compact ? "展开导航" : "收起导航"}
+            title={compact ? "展开导航" : "收起导航"}
+          >
+            <ConsoleIcon name="panel" size={19} />
+          </button>
+          <span>{adminPage ? "管理中心" : "业务控制台"}</span>
+          <ConsoleIcon name="next" size={14} />
+          <b>{current?.[1]}</b>
         </div>
-      </div>
-    </header>
-  );
-}
-
-function SideNav({ pathname }: { pathname: string }) {
-  return (
-    <nav aria-label="主导航" className="hidden w-52 shrink-0 py-5 lg:block">
-      <ul className="space-y-1">
-        {NAV.map((item) => {
-          const active = item.href === "/" ? pathname === "/" : pathname.startsWith(item.href);
-          return (
-            <li key={item.href}>
-              <Link
-                href={item.href}
-                aria-current={active ? "page" : undefined}
-                className={clsx(
-                  // Nav is a distinct interaction plane: a persistent left rail
-                  // marks it as a link even at rest, so it never reads as plain
-                  // text. The active state brightens that rail to the spectrum
-                  // and adds an inset halo — state, stated once, with no motion.
-                  "block rounded-r-[var(--radius-token)] border-l-2 px-3 py-2 text-sm transition-all",
-                  active
-                    ? "border-spec-violet bg-primary-soft font-medium text-primary shadow-[inset_0_0_20px_-8px_var(--glow-ring)]"
-                    : "border-rule-strong text-ink-muted hover:border-spec-cyan hover:bg-paper-sunken hover:text-ink",
-                )}
-              >
-                {item.label}
-                <span className="mt-0.5 block text-[11px] text-ink-faint">{item.hint}</span>
-              </Link>
-            </li>
-          );
-        })}
-      </ul>
-    </nav>
-  );
-}
-
-/** Below lg the sidebar is hidden, so navigation moves to a horizontal strip
- *  directly under the top bar. It must live OUTSIDE SideNav — nesting it there
- *  put it inside a `hidden … lg:block` parent, which hid it on exactly the
- *  viewports it was meant to serve (see doc 38 §1.2). */
-function MobileNav({ pathname }: { pathname: string }) {
-  return (
-    <nav
-      aria-label="主导航"
-      className="glass border-b border-rule lg:hidden"
-    >
-      <ul className="mx-auto flex w-full max-w-[1600px] gap-1 overflow-x-auto px-4 py-2">
-        {NAV.map((item) => {
-          const active = item.href === "/" ? pathname === "/" : pathname.startsWith(item.href);
-          return (
-            <li key={item.href}>
-              <Link
-                href={item.href}
-                aria-current={active ? "page" : undefined}
-                className={clsx(
-                  "relative block whitespace-nowrap rounded-full px-2.5 py-1 text-xs transition-colors",
-                  active
-                    ? "bg-gradient-to-r from-spec-violet/25 to-spec-magenta/20 font-medium text-primary"
-                    : "text-ink-muted",
-                )}
-              >
-                {item.label}
-                {active && (
-                  <span
-                    aria-hidden
-                    className="pointer-events-none absolute inset-x-2 -bottom-px h-px rounded-full bg-gradient-to-r from-transparent via-spec-violet to-transparent"
-                  />
-                )}
-              </Link>
-            </li>
-          );
-        })}
-      </ul>
-    </nav>
+        <div className="dd-tools">
+          <HealthBadge />
+          {account && (!account.enabled || account.authenticated) ? <WarningBadge /> : null}
+          <div className="dd-tech">
+            <TechToggle />
+          </div>
+          <ThemeToggle />
+          <div className="dd-tenant">
+            <ConsoleIcon name="server" size={15} />
+            <TenantBadge />
+          </div>
+        </div>
+      </header>
+      <main className="dd-main">
+        <AdminGate session={session} page={adminPage} path={pathname}>{children}</AdminGate>
+      </main>
+      <footer className="dd-font-notice">
+        本控制台使用{" "}
+        <a
+          href="/fonts/HarmonyOS-LICENSE.txt"
+          target="_blank"
+          rel="noopener noreferrer"
+        >
+          HarmonyOS Sans
+        </a>
+        、
+        <a href="/fonts/Barlow-LICENSE.txt" target="_blank" rel="noopener noreferrer">
+          Barlow
+        </a>{" "}
+        和{" "}
+        <a href="/fonts/IBMPlex-LICENSE.txt" target="_blank" rel="noopener noreferrer">
+          IBM Plex
+        </a>{" "}
+        字体
+      </footer>
+    </div>
   );
 }

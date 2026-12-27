@@ -1,0 +1,43 @@
+{
+	auto_https disable_redirects
+}
+
+https://{$PILOT_HOST} {
+	tls internal
+	basic_auth bcrypt {
+		{$PILOT_DISPATCHER} {$PILOT_DISPATCHER_HASH}
+		{$PILOT_TECHNICIAN} {$PILOT_TECHNICIAN_HASH}
+		{$PILOT_REVIEWER} {$PILOT_REVIEWER_HASH}
+	}
+	@orders {
+		method POST
+		path /api/dd/v1/fleet/orders /api/dd/v1/fleet/orders/*
+	}
+	@rota {
+		method PUT
+		path /api/dd/v1/oncall
+	}
+	@ack {
+		method POST
+		path /api/dd/v1/alerts/*/ack
+	}
+	route {
+		request_header -X-DD-Order-Gateway
+		request_header @orders X-DD-Order-Gateway "{env.PILOT_ORDER_GATEWAY_TOKEN}"
+		request_header @rota X-DD-Order-Gateway "{env.PILOT_ORDER_GATEWAY_TOKEN}"
+		request_header @ack X-DD-Order-Gateway "{env.PILOT_ORDER_GATEWAY_TOKEN}"
+		reverse_proxy web:3000 {
+			header_up Authorization "Basic {env.PILOT_INTERNAL_BASIC}"
+			header_up X-Auth-Request-User {http.auth.user.id}
+			header_up -X-DD-Order-User
+			header_up -X-DD-Order-Token
+			header_up -X-Tenant-Id
+			header_up -X-API-Key
+		}
+	}
+}
+
+http://127.0.0.1:8080 {
+	bind 127.0.0.1
+	respond /healthz "ok" 200
+}

@@ -1,0 +1,21 @@
+[Unit]
+Description=data_dog pilot PostgreSQL backup
+Requires=docker.service
+After=docker.service
+RequiresMountsFor=/var/backups/data-dog-pilot
+
+[Service]
+Type=oneshot
+User=root
+UMask=0077
+WorkingDirectory=/opt/data_dog
+EnvironmentFile=/etc/data-dog/backup.conf
+ExecStart=/usr/bin/python3 -I -B /opt/data_dog/deploy/pilot/backup/pilot_backup.py create \
+    --directory /var/backups/data-dog-pilot --env-file ${SITE_CONFIG} \
+    --project ${SITE_PROJECT} --mode ${SITE_MODE} --keep ${KEEP_BACKUPS}
+TimeoutStartSec=5h
+NoNewPrivileges=yes
+PrivateTmp=yes
+ProtectHome=yes
+ProtectSystem=strict
+ReadWritePaths=/var/backups/data-dog-pilot

@@ -5,9 +5,9 @@ import math
 import time
 import uuid
 from bisect import bisect_right
-from collections import defaultdict
+from collections import Counter, defaultdict
 from datetime import datetime, timezone
-from statistics import median
+from statistics import median, quantiles
 from typing import Any, Literal
 
 from fastapi import APIRouter, Depends, HTTPException, Query
@@ -116,27 +116,73 @@ def _coverage(s: Session, tenant: str, key: str, labels: list[FleetLabel]) -> se
     return covered
 
 
+def _sample_summary(rows: list[dict[str, Any]]) -> dict[str, Any]:
+    """Count intervals before paging. Missing telemetry is separate from abstentions."""
+    statuses = Counter(r["status"] for r in rows)
+    with_samples = len(rows) - statuses["no_samples"]
+    faults = [r for r in rows if r["kind"] == "fault"]
+    sampled_faults = sum(r["status"] != "no_samples" for r in faults)
+
+    def counts(mode: str) -> dict[str, Any]:
+        decided = sum(r[mode] is not None for r in rows)
+        return {
+            "with_samples": with_samples,
+            "no_samples": statuses["no_samples"],
+            "decided": decided,
+            "undecided": with_samples - decided,
+            "sampled_faults": sampled_faults,
+            "decided_faults": sum(r[mode] is not None for r in faults),
+            "decision_coverage": decided / with_samples if with_samples else None,
+        }
+
+    return {
+        "fault_labels": len(faults),
+        "rule": counts("rule"),
+        "ai": counts("ai"),
+        "ai_undecided": {key: statuses[key] for key in ("no_candidate", "no_report", "unresolved")},
+    }
+
+
+def _outcome(kind: str, prediction: bool | None) -> str | None:
+    if prediction is None:
+        return None
+    if kind == "fault":
+        return "tp" if prediction else "fn"
+    return "fp" if prediction else "tn"
+
+
 def _metrics(rows: list[dict[str, Any]], mode: str) -> dict[str, Any]:
-    tp = fp = tn = fn = 0
+    counts: Counter[str] = Counter()
     leads = []
+    normal_seconds = 0.0
+    normal_end = -math.inf
+    # Both the full and paired rows are ordered by label start for a single device.
+    # Count each component label, but add overlapping normal time only once.
     for r in rows:
-        if r[mode] is None:
+        outcome = r[mode + "_outcome"]
+        if outcome is None:
             continue
-        if r["kind"] == "fault":
-            if r[mode]:
-                tp += 1
-                if r["fault_at"] is not None:
-                    leads.append(r["fault_at"] - r[mode + "_at"])
-            else:
-                fn += 1
-        elif r[mode]:
-            fp += 1
-        else:
-            tn += 1
+        counts[outcome] += 1
+        if r["kind"] == "normal":
+            if r["ended"] > normal_end:
+                normal_seconds += r["ended"] - max(normal_end, r["started"])
+                normal_end = r["ended"]
+        elif outcome == "tp" and r["fault_at"] is not None:
+            leads.append(r["fault_at"] - r[mode + "_at"])
+    tp, fp, tn, fn = counts["tp"], counts["fp"], counts["tn"], counts["fn"]
+    normals, faults = tn + fp, tp + fn
+    quartiles = quantiles(leads, n=4, method="inclusive") if len(leads) >= 4 else None
     return {"tp": tp, "fp": fp, "fn": fn, "tn": tn, "decided": tp + fp + tn + fn,
+            "decided_normals": normals, "decided_faults": faults,
+            "false_positive_rate": fp / normals if normals else None,
+            "false_negative_rate": fn / faults if faults else None,
+            "normal_label_union_s": normal_seconds,
+            "fp_per_24h_normal_label": fp * 86400 / normal_seconds if normal_seconds else None,
             "precision": tp / (tp + fp) if tp + fp else None,
             "recall": tp / (tp + fn) if tp + fn else None,
             "f1": 2 * tp / (2 * tp + fp + fn) if 2 * tp + fp + fn else None,
+            "lead_p25_s": quartiles[0] if quartiles else None,
+            "lead_p75_s": quartiles[2] if quartiles else None,
             "lead_s": median(leads) if leads else None, "timed_hits": len(leads)}
 
 
@@ -235,11 +281,14 @@ def _evaluate(s: Session, tenant: str, key: str, labels: list[FleetLabel],
             status = "no_report"
         else:
             status = "unresolved"
+        rule = rule_at is not None if samples else None
+        ai = ai_at is not None if status == "decided" else None
         rows.append({**_public(label), "status": status, "candidates": len(events),
-                     "rule": rule_at is not None if samples else None, "rule_at": rule_at,
-                     "ai": (ai_at is not None) if status == "decided" else None, "ai_at": ai_at})
+                     "rule": rule, "rule_at": rule_at, "rule_outcome": _outcome(label.kind, rule),
+                     "ai": ai, "ai_at": ai_at, "ai_outcome": _outcome(label.kind, ai)})
     paired = [r for r in rows if r["ai"] is not None and r["rule"] is not None]
     return {"items": rows, "total": len(rows), "paired": len(paired),
+            "sample_summary": _sample_summary(rows),
             "rule": _metrics(rows, "rule"), "paired_rule": _metrics(paired, "rule"),
             "paired_ai": _metrics(paired, "ai"),
             "runs": {"successes": successes, "timed": len(durations), "priced": len(costs),
@@ -263,7 +312,7 @@ def evaluation(key: str, tenant: str = Depends(require_tenant), component: str =
         query = s.query(FleetLabel).filter_by(tenant_id=tenant, device_id=device.device_id)
         if component:
             query = query.filter_by(component=component)
-        labels = query.filter(FleetLabel.kind != "withdrawn").order_by(
+        labels = query.filter(FleetLabel.kind.in_(("normal", "fault"))).order_by(
             FleetLabel.started, FleetLabel.label_id).all()
         result = _evaluate(s, tenant, key, labels, prices)
         result["items"].reverse()
@@ -271,6 +320,8 @@ def evaluation(key: str, tenant: str = Depends(require_tenant), component: str =
             return {"ok": True, "schema": "fleet-evaluation-v1", "device_id": device.device_id,
                     "source": device.source, "component": component, "generated_at": time.time(),
                     "input_usd_per_million": input_usd, "output_usd_per_million": output_usd,
+                    "fp_frequency_basis": "one fp per component label / union of decided normal "
+                                          "labels on this device, scaled to 24h (not uptime)",
                     "lead_basis": "fault_at - candidate.window_start", **result}
         result["items"] = result["items"][offset:offset + limit]
         return {"ok": True, "source": device.source, **result}

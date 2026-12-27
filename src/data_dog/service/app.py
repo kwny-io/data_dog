@@ -37,6 +37,7 @@ from ..providers.client import LLMCallError
 from ..state import get_state_store
 from ..storage import migrations
 from ..storage.db import reset_tenant_context, set_tenant_context
+from . import admin_access
 from .deps import _api_key_ok, _error_body, _extract_api_key
 from .partition_maintenance import ensure_if_enabled as _ensure_partitions_if_enabled
 from .routes import all_routers
@@ -63,6 +64,10 @@ from .write_behind import start_writer_if_enabled, stop_writer
 
 async def _lifespan(app: FastAPI):
     """启动时跑数据库迁移。连不上不应阻止进程启动——由 /readyz 报未就绪。"""
+    if admin_access.enabled():
+        from .admin_settings import apply_saved_settings
+
+        apply_saved_settings()
     setup_logging(version=_VERSION)
     _warn_if_shared_state_unavailable()
     try:
@@ -389,11 +394,12 @@ def create_app() -> FastAPI:
     # ⚠ 注册顺序即执行顺序：Starlette 的 add_middleware 是**后加在外层**，
     # 故这里必须保持原顺序（请求上下文 → 鉴权），否则 401 会先于上下文建立返回、
     # 丢掉 X-Request-Id/访问日志与耗时候观测。
+    app.middleware("http")(admin_access.site_guard)
     app.middleware("http")(_request_context)
     app.middleware("http")(_api_key_guard)
 
     # -------------------------------------------------- 路由（按域装配）
-    for router in all_routers():
+    for router in [*all_routers(), *admin_access.site_routers()]:
         app.include_router(router)
     return app
 

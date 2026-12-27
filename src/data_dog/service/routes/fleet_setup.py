@@ -4,6 +4,7 @@ from __future__ import annotations
 import math
 import re
 import time
+from collections import defaultdict
 from collections.abc import Callable
 from statistics import median
 from typing import Any
@@ -17,11 +18,68 @@ from ...storage.db import session_scope
 from ...storage.models import FleetDevice, FleetNode, TelemetryEventRow
 from ..deps import require_tenant
 from ..fleet import LEASE_SECONDS, Profile, device_key, get_device
+from ..fleet_axes import infer_convention, resolve_axis
+from ..fleet_monitor import CLOCK_TOLERANCE, FRESH_SECONDS, JOINTS, LABELS, LEGS, SIGNALS
 
 router = APIRouter(prefix="/v1/fleet", tags=["fleet"])
 _DDS_ID = re.compile(r"fleet\.(live|simulation)\.([A-Za-z0-9_.-]{1,60})")
 _SERIAL = re.compile(r"[A-Za-z0-9_.-]{1,60}")
-_FRESH = 60
+_SAMPLE_LIMIT = 180
+_EXPECTED = tuple(f"joint_motor.{leg}_{axis}" for leg in LEGS for axis in ("hip", "thigh", "knee"))
+_Frames = dict[tuple[float, str, str], list[tuple[str, dict[str, Any]]]]
+
+
+def _reading(value: Any) -> bool:
+    # Match the numeric bounds at fleet ingestion, including for historical rows.
+    return type(value) in (int, float) and abs(value) <= 1e7 and math.isfinite(value)
+
+
+def _coverage(device: FleetDevice, frames: _Frames,
+              add: Callable[[str, str, str], None]) -> dict[str, Any]:
+    """Count observed physical positions, never arbitrary names or duplicate readings."""
+    configured = [name for name in SIGNALS if device.config.get(name) is not None]
+    observed: dict[str, set[str]] = defaultdict(set)
+    unmapped = False
+    for rows in frames.values():
+        # An untagged knee is ambiguous between old and new exporters. Infer
+        # only within the same leg, timestamp and condition, as in benchmarks.
+        parts = {part for part, _ in rows}
+        inferred = infer_convention(parts)
+        codes = {m.get("_fleet_axes") for _, m in rows if type(m.get("_fleet_axes")) is int}
+        if len(codes & {1, 2}) > 1 or (
+            any(p.endswith("_calf") for p in parts) and any(p.endswith("_thigh") for p in parts)
+        ):
+            unmapped = True
+            continue
+        for part, metrics in rows:
+            code = metrics.get("_fleet_axes", 0)
+            if type(code) is not int or code not in (0, 1, 2):
+                unmapped = True
+                continue
+            axis = resolve_axis(part, (inferred, "legacy", "standard")[code])
+            if not axis:
+                unmapped = True
+                continue
+            observed[axis].update(name for name in configured if _reading(metrics.get(name)))
+
+    missing = [axis for axis in _EXPECTED if axis not in observed]
+    gaps = {}
+    for name in configured:
+        absent = [axis for axis in _EXPECTED if axis in observed and name not in observed[axis]]
+        if absent:
+            gaps[name] = absent
+    if unmapped:
+        add("关节映射", "info", "未识别或命名冲突的样本未计入。核对关节编号与 axis_convention。")
+    if missing and observed:
+        add("关节覆盖", "info", "部分关节缺少有效温度。检查对应电机的上报、关节映射和时间戳。")
+    for name in gaps:
+        if device.channel == "dds" and name == "current":
+            continue  # Explained by the DDS channel check, even before the first frame.
+        add(LABELS[name] + "缺测", "info",
+            f"核对上报载荷中的 {name} 数值与单位。若设备不提供该指标，请复核对应阈值配置。")
+    return {"source": device.source, "historical": device.channel == "file",
+            "covered": len(observed), "expected": len(_EXPECTED), "missing": missing,
+            "missing_signals": gaps, "complete": not (missing or gaps or unmapped)}
 
 
 def _nodes(s: Session, tenant: str, now: float) -> list[FleetNode]:
@@ -155,6 +213,11 @@ def _diagnose(s: Session, tenant: str, spec: Profile, device: FleetDevice | None
     if spec.channel in ("dds", "mqtt"):
         owner = device.owner if device and device.lease_until > now else ""
         _node_checks(spec, _nodes(s, tenant, now), owner, add)
+        if spec.channel == "dds":
+            current = device.config.get("current") if device else spec.current
+            advice = ("已配置电流阈值，请复核配置或改用能上报实测电流的采集方式。"
+                      if current is not None else "如需监测电流，请使用能上报实测电流的采集方式。")
+            add("电流采集", "info", "当前 Go2 DDS 采集器不提供电机电流，不能从扭矩推算。" + advice)
     elif spec.channel == "http":
         add("上报地址", "info", f"POST /v1/fleet/collect · X-Device-Sn 为 {key}，"
             "带租户及认证头，每次提交 1 至 400 条 events。")
@@ -163,25 +226,32 @@ def _diagnose(s: Session, tenant: str, spec: Profile, device: FleetDevice | None
 
     preview = []
     recent: dict[str, set[float]] = {}
+    frames: _Frames = defaultdict(list)
     skew = False
     if device:
         t = TelemetryEventRow
-        records = (s.query(t.component_ref, t.metrics, t.occurred_at, t.created_at)
+        records = (s.query(t.component_ref, t.metrics, t.occurred_at, t.created_at, t.operating_condition)
                    .filter(t.tenant_id == tenant, t.device_sn == key)
-                   .order_by(t.occurred_at.desc(), t.event_id.desc()).limit(180))
+                   .order_by(t.occurred_at.desc(), t.event_id.desc()).limit(_SAMPLE_LIMIT + 1))
         seen = set()
-        for part, metrics, stamp, at in records:
+        for index, (part, metrics, stamp, at, condition) in enumerate(records):
+            if index == _SAMPLE_LIMIT:
+                add("抽样范围", "info", f"仅检查最近 {_SAMPLE_LIMIT} 条记录。未采到的关节或指标可能在更早的记录中。")
+                break
             if (not isinstance(metrics, dict) or metrics.get("_fleet_revision") != device.revision
                     or (spec.channel != "file" and metrics.get("_fleet_replayed") != 0)):
                 continue
             moment = _parse_time(stamp)
             temp = metrics.get("temperature")
-            if not moment or type(temp) not in (int, float) or not math.isfinite(temp):
+            if not moment or not _reading(temp):
                 continue
             ts = moment.timestamp()
-            if -5 <= now - ts <= _FRESH and -5 <= now - at <= _FRESH:
+            fresh = all(-CLOCK_TOLERANCE <= now - point <= FRESH_SECONDS for point in (ts, at))
+            if fresh or spec.channel == "file":
+                frames[ts, part.rpartition("_")[0], condition].append((part, metrics))
+            if fresh and part in JOINTS:
                 recent.setdefault(part, set()).add(ts)
-            elif ts > now + 5 or at > now + 5:
+            elif ts > now + CLOCK_TOLERANCE or at > now + CLOCK_TOLERANCE:
                 skew = True
             if part not in seen and len(preview) < 12:
                 seen.add(part)
@@ -205,13 +275,12 @@ def _diagnose(s: Session, tenant: str, spec: Profile, device: FleetDevice | None
                      if len(times) >= 3]
             if rates:
                 add("采样频率", "info", f"部件采样频率中位数约 {median(rates):.2f} Hz，按样本时间估算。")
-            if len(recent) < 12:
-                add("关节覆盖", "info", "当前窗口不足 12 个部件。若预期全机采集，请检查关节映射。")
+    coverage = _coverage(device, frames, add) if device is not None else None
     levels = {c["level"] for c in checks}
     state = ("issue" if "fail" in levels else "waiting" if "wait" in levels else
              "configured" if device is None else "imported" if spec.channel == "file" else "receiving")
     return {"ok": True, "id": key, "state": state, "checks": checks,
-            "samples": preview, "at": now}
+            "samples": preview, "at": now, "coverage": coverage}
 
 
 @router.post("/setup/check")

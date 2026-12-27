@@ -44,7 +44,7 @@
 | **能交付** | FastAPI（存活/就绪分离）+ Dockerfile + compose（Caddy 自动 HTTPS）+ Helm chart（含 PrometheusRule） |
 | **测试全离线确定性** | `pytest -q` 本机全绿，fake provider，无需 API Key、不联网；真 PG / Redis 两腿由 CI 实测 |
 
-**规模**：源码 199 个 Python 文件 / 42907 行，测试 161 个文件 / 36181 行（161 个测试文件，全离线跑）；前端 `web/` 为 Next.js 15 控制台（126 个 TS/TSX 文件）；5 份正式事件 JSON Schema；46 个 `make` 命令（另有 `help`）。
+**规模**：源码 218 个 Python 文件 / 45943 行，测试 193 个文件 / 41544 行（193 个测试文件，全离线跑）；前端 `web/` 为 Next.js 15 控制台（174 个 TS/TSX 文件）；5 份正式事件 JSON Schema；46 个 `make` 命令（另有 `help`）。
 
 ---
 
@@ -65,6 +65,12 @@ data-dog test      # 交互窗：挑候选调查，一轮可连续跑多个，�
 会报 `ModuleNotFoundError`）。`data-dog test` 不用 `--all` 时需要真实终端，它会等你输入编号。
 
 ### 起服务与前端
+
+Windows 上可双击根目录的 [启动台.cmd](启动台.cmd)，打开[本地服务启动台](http://127.0.0.1:8790/)。需要项目已有的 `.venv`，前端另需 Node.js 和 `web/node_modules`。每张卡片可以独立启动。点击「一键启动」会先自检，依次启动后端和控制台，仿真器按需单独启动。已就绪的服务会直接显示入口。
+
+单站点需要分配账号时，请先阅读[管理中心使用说明](docs/admin-integration.md)，再双击 [admin-setup.cmd](admin-setup.cmd) 创建首个管理员。启用后，业务 API 也需要本站会话。已有外部采集端或工单身份代理的部署请先核对接入方式。
+
+启动台仅监听本机，关闭标签页后服务继续运行。默认使用 `tenant-demo`、本地 `data_dog.db`、离线调查和每秒 2 帧的仿真画面。后端不自动迁移数据库。由启动台启动的服务日志保存在 `.dev-logs/launcher-*.log`。下面的 `make dev` 命令另行管理整套服务。
 
 ```bash
 make dev          # 后端 + 仿真控制台 + 前端，后台守护，命令立刻返回

@@ -1,7 +1,7 @@
 "use client";
 
 import Link from "next/link";
-import { useMemo } from "react";
+import { useMemo, useState } from "react";
 
 import { Panel, MetricTile, EmptyState, ErrorState, SkeletonRows, Button } from "@/components/ui/primitives";
 import { AlertStateMachine } from "@/components/AlertStateMachine";
@@ -9,7 +9,9 @@ import { useMetrics, useSummary } from "@/lib/api/queries";
 import { InvestigationBoard, ForecastBoard } from "@/components/OperationsBoard";
 import { DeviceCheck } from "@/components/DeviceCheck";
 import { DeviceStudio } from "@/components/DeviceStudio";
-import { FleetSummary } from "@/components/FleetSummary";
+import { Dashboard } from "@/components/Dashboard";
+import { ConsoleIcon } from "@/components/ConsoleIcon";
+import { useQueryClient } from "@tanstack/react-query";
 import { humanize, technicalLine } from "@/lib/errors";
 import {
   histogramQuantile,
@@ -21,7 +23,50 @@ import {
 import { ALERT_STATE_ORDER, isActiveAlert } from "@/lib/domain";
 import { RequestTrend, type TrendPoint } from "@/components/charts";
 
+const views = ["运行总览","设备工作台","调查与费用","服务指标"] as const;
+type View = typeof views[number];
+
 export default function DashboardPage() {
+  const [view, setView] = useState<View>("运行总览");
+  const [refreshing, setRefreshing] = useState(false);
+  const client = useQueryClient();
+  async function refresh() {
+    setRefreshing(true);
+    try {
+      await client.refetchQueries({type:"active"});
+    } finally {
+      setRefreshing(false);
+    }
+  }
+  return (
+    <div className="dd-home">
+      <div className="dd-row dd-heading">
+        <h1>仪表盘</h1>
+        <div className="dd-actions">
+          <button type="button" disabled={refreshing} onClick={refresh}>
+            <ConsoleIcon name="refresh" size={16}/>{refreshing ? "刷新中" : "刷新"}
+          </button>
+          <Link href="/devices"><ConsoleIcon name="plus" size={16}/>接入设备</Link>
+        </div>
+      </div>
+      <div className="dd-views" role="group" aria-label="仪表盘视图">
+        {views.map(item => (
+          <button key={item} type="button" aria-pressed={view === item} onClick={()=>setView(item)}>{item}</button>
+        ))}
+      </div>
+      {view === "运行总览" && <Dashboard openStudio={()=>setView("设备工作台")} openCosts={()=>setView("调查与费用")}/>}
+      <div hidden={view !== "设备工作台"} className="space-y-5">
+        <DeviceStudio suspended={view !== "设备工作台"}/>
+        <ForecastBoard />
+        <DeviceCheck />
+      </div>
+      <div hidden={view !== "调查与费用"}><InvestigationBoard /></div>
+      {view === "服务指标" && <ServiceMetrics/>}
+    </div>
+  );
+}
+
+function ServiceMetrics() {
   const metrics = useMetrics();
   const summary = useSummary();
 
@@ -51,18 +96,7 @@ export default function DashboardPage() {
   const trend: TrendPoint[] = useMemo(() => buildTrend(requestsByStatus), [requestsByStatus]);
 
   return (
-    <div className="apple-ui stagger space-y-5">
-      <PageHeading />
-      <FleetSummary />
-      <DeviceStudio />
-      <InvestigationBoard />
-      <ForecastBoard />
-      <DeviceCheck />
-
-      {/* Metric row. P95 leads: it is the one number an operator is here to
-          read, and it is the only one with a threshold to fail. It sits bare on
-          the substrate at display size while the three counts stay as plates,
-          so the hierarchy is stated by contrast — not by four equal boxes. */}
+    <div className="stagger space-y-5">
       <section className="grid grid-cols-1 items-end gap-5 xl:grid-cols-[auto_1fr]">
         <MetricTile
           hero
@@ -196,32 +230,21 @@ export default function DashboardPage() {
       </div>
 
       <Panel variant="quiet" title="后续动作" subtitle="不知道从哪开始时的建议入口">
-        <div className="flex flex-wrap gap-2.5 p-4">
+        <div className="flex flex-wrap gap-3 p-4">
           <Link
             href="/investigate"
-            className="card-link inline-flex items-center gap-2 rounded-[var(--radius-token)] px-3.5 py-2 text-sm font-medium text-primary"
+            className="inline-flex items-center gap-2 rounded-[var(--radius-token)] border border-rule-strong bg-panel/50 px-3 py-2 text-sm text-ink transition-colors hover:border-spec-violet/60"
           >
             去调查台选一个候选开始调查 →
           </Link>
           <Link
             href="/alerts"
-            className="card-link inline-flex items-center gap-2 rounded-[var(--radius-token)] px-3.5 py-2 text-sm font-medium text-primary"
+            className="inline-flex items-center gap-2 rounded-[var(--radius-token)] border border-rule-strong bg-panel/50 px-3 py-2 text-sm text-ink transition-colors hover:border-spec-violet/60"
           >
             查看告警状态机 →
           </Link>
         </div>
       </Panel>
-    </div>
-  );
-}
-
-function PageHeading() {
-  return (
-    <div className="flex items-end justify-between gap-4">
-      <div>
-        <h1 className="text-lg font-semibold text-ink">仪表盘</h1>
-        <p className="mt-1 text-sm text-ink-muted">仿真回放 · 调查记录与阈值预警 · 每 30 秒刷新</p>
-      </div>
     </div>
   );
 }

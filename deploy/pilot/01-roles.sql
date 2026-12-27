@@ -1,0 +1,17 @@
+\set ON_ERROR_STOP on
+\getenv migrator_password PILOT_DB_MIGRATOR_PASSWORD
+\getenv app_password PILOT_DB_APP_PASSWORD
+
+-- The postgres image runs this once, as pilot_admin, on an empty volume.
+BEGIN;
+CREATE ROLE pilot_migrator LOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE
+    NOINHERIT NOREPLICATION NOBYPASSRLS PASSWORD :'migrator_password';
+CREATE ROLE pilot_app LOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE
+    NOINHERIT NOREPLICATION NOBYPASSRLS PASSWORD :'app_password';
+
+REVOKE ALL ON DATABASE pilot FROM PUBLIC;
+GRANT CONNECT ON DATABASE pilot TO pilot_migrator, pilot_app;
+REVOKE ALL ON SCHEMA public FROM PUBLIC;
+GRANT USAGE, CREATE ON SCHEMA public TO pilot_migrator;
+GRANT USAGE ON SCHEMA public TO pilot_app;
+COMMIT;

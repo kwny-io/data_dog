@@ -184,6 +184,7 @@ export interface AlertEvent {
   severity: AlertSeverity;
   confidence: number;
   detected_at: string;
+  created_at?: number;
   event_revision: number;
   summary: string;
   recommended_actions: string[];
@@ -311,6 +312,8 @@ export interface CandidateRefs {
 
 export interface OutboxRow {
   id?: number | string;
+  revision?: number;
+  payload?: { event_id?: string; event_revision?: number };
   event_id?: string;
   status?: string;
   attempts?: number;

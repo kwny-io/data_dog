@@ -1,0 +1,11 @@
+[Unit]
+Description=Daily data_dog pilot PostgreSQL snapshot
+
+[Timer]
+OnCalendar=*-*-* 02:15:00
+RandomizedDelaySec=10m
+Persistent=true
+Unit=data-dog-pilot-backup.service
+
+[Install]
+WantedBy=timers.target

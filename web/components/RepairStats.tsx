@@ -38,7 +38,7 @@ export function RepairStats({ source }: { source: Source }) {
       <h2 className="font-semibold">
         {source === "simulation" ? "仿真" : "真机"}维修统计 · 已复检关闭 {stats.closed} 单
       </h2>
-      <div className="my-3 grid gap-3 sm:grid-cols-3">
+      <div className="dd-stats-group my-3 grid gap-3 sm:grid-cols-3">
         {values.map(([label, value, note]) => (
           <div key={label}>
             <p className="text-sm">{label}</p>

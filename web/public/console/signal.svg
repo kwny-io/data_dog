@@ -1,0 +1,20 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 128 128" fill="none">
+  <defs>
+    <linearGradient id="g" x2=".85" y2=".75">
+      <stop stop-color="#3686e9"/><stop offset=".32" stop-color="#85d5ff"/>
+      <stop offset=".6" stop-color="#bfeaff"/><stop offset="1" stop-color="#3479e1"/>
+    </linearGradient>
+    <ellipse id="line" stroke="url(#g)" rx="44" ry="14" stroke-width="1.4" fill="#3570ff" fill-opacity=".065"/>
+    <g id="wave">
+      <use href="#line" y="-26"/><use href="#line" transform="translate(0 -20) rotate(7)"/>
+      <use href="#line" transform="translate(0 -14) rotate(14)"/><use href="#line" transform="translate(0 -8) rotate(21)"/>
+      <use href="#line" transform="translate(0 -2) rotate(28)"/><use href="#line" transform="translate(0 4) rotate(35)"/>
+      <use href="#line" transform="translate(0 10) rotate(42)"/><use href="#line" transform="translate(0 16) rotate(49)"/>
+      <use href="#line" transform="translate(0 22) rotate(56)"/>
+    </g>
+    <filter id="f" x="-40%" y="-50%" width="180%" height="200%"><feGaussianBlur stdDeviation="3.5"/></filter>
+  </defs>
+  <g transform="translate(61 53) rotate(-28)">
+    <use href="#wave" filter="url(#f)"/><use href="#wave"/>
+  </g>
+</svg>

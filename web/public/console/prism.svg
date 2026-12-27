@@ -1,0 +1,31 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 128 128" fill="none">
+  <defs>
+    <linearGradient id="face" x1="0" y1="0" x2=".84" y2="1">
+      <stop stop-color="#f0eeff" stop-opacity=".7"/><stop offset=".43" stop-color="#a17cff" stop-opacity=".4"/>
+      <stop offset=".78" stop-color="#6231db" stop-opacity=".84"/><stop offset="1" stop-color="#a17cff" stop-opacity=".52"/>
+    </linearGradient>
+    <linearGradient id="glass" x1="0" y1="1" x2=".6" y2="0">
+      <stop stop-color="#6231db" stop-opacity=".85"/><stop offset=".5" stop-color="#a17cff" stop-opacity=".2"/><stop offset="1" stop-color="#f0eeff" stop-opacity=".86"/>
+    </linearGradient>
+    <radialGradient id="bloom"><stop stop-color="#a17cff" stop-opacity=".56"/><stop offset="1" stop-color="#a17cff" stop-opacity="0"/></radialGradient>
+    <filter id="glow" x="-.5" y="-.5" width="2" height="2"><feGaussianBlur stdDeviation="3"/></filter>
+  </defs>
+  <circle cx="64" cy="64" r="61" fill="url(#bloom)"/>
+  <ellipse cx="64" cy="109" rx="44" ry="10" fill="url(#bloom)" opacity=".62"/>
+  <g stroke-linejoin="round">
+    <path d="M64 11 111 37V89L64 116 17 89V37Z" stroke="#9764ff" stroke-width="4" filter="url(#glow)"/>
+    <path d="M64 11 111 37V89L64 116 17 89V37Z" fill="url(#face)" stroke="#986aff" stroke-width="2"/>
+    <path d="m18 89 46-26V12M64 63l46 26" stroke="#7142cc" stroke-dasharray="2 3"/>
+    <path d="m64 29 30 17v35L64 98 34 81V46Z" stroke="#fffcff" opacity=".52"/>
+    <path d="m64 39 22 12v25L64 89 42 76V51Z" fill="#7731ff" stroke="#fff"/>
+    <path d="m42 51 22 13 22-13L64 39Z" fill="#ddd1ff"/>
+    <path d="m64 64 22-13v25L64 89Z" fill="#4511a8"/>
+    <path d="M17 37 64 64V116L17 89Z" fill="url(#glass)" stroke="#fcfbff"/>
+    <path d="M111 37 64 64V116L111 89Z" fill="url(#face)" stroke="#e6d8ff"/>
+    <path d="m17 37 47-26 47 26-47 27Z" fill="url(#glass)" stroke="white"/>
+    <path d="M24 46v38l33 19m47-57v38l-33 19M30 37l34-19 34 19-34 20Z" stroke="#fff" opacity=".52"/>
+    <path d="M17 37 64 64 111 37M64 64v52" stroke="white" stroke-width="2.5" filter="url(#glow)"/>
+    <circle cx="64" cy="64" r="3" fill="white"/>
+  </g>
+  <path d="M106 9q0 10 10 10-10 0-10 10 0-10-10-10 10 0 10-10Z" fill="#b088ff"/>
+</svg>

@@ -63,7 +63,7 @@ export type Order = {
   urgent: boolean;
   notice?: { state: string; at: number };
   history: {
-    at: number; action: string; note: string; owner?: string;
+    at: number; action: string; note: string; owner?: string; actor?: string;
     warning_id?: string; peak_event?: string; start?: number; peak?: number; signal?: string;
   }[];
 };
@@ -155,9 +155,9 @@ export const post = <T>(path: string, body: unknown, deviceSn?: string) =>
     timeoutMs: 60000,
   });
 export const field =
-  "min-w-0 w-full rounded-md border border-rule bg-panel px-3 py-2 text-sm text-ink";
-export const link = "text-teal-600 hover:underline dark:text-teal-400";
-export const card = "rounded-xl border border-rule bg-panel p-4 text-sm space-y-3";
+  "dd-field min-w-0 w-full rounded-md border border-rule bg-panel px-3 py-2 text-sm text-ink";
+export const link = "text-primary hover:underline";
+export const card = "dd-card dd-section text-sm space-y-3";
 export const stamp = (t: number) =>
   t ? new Date(t * 1000).toLocaleString("zh-CN", { hour12: false }) : "未收到采样";
 export const detail = (id: string) =>

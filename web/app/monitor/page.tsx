@@ -1,5 +1,8 @@
 "use client";
 
+import { PageHeading, QuietState, StatGrid, ViewTabs } from "@/components/Workspace";
+import { ConsoleIcon } from "@/components/ConsoleIcon";
+import { useFleetOverview } from "@/components/FleetSummary";
 import Link from "next/link";
 import { useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
@@ -55,7 +58,7 @@ function Quality({ source, focus }: { source: string; focus: (id: string) => voi
       </p>
       {query.isLoading && <p>正在读取设备状态…</p>}
       {query.error && <p role="alert">{query.error.message}</p>}
-      {query.data?.total === 0 && <Link className={link} href="/devices">暂无设备，前往接入 →</Link>}
+      {query.data?.total === 0 && <QuietState icon="device"><Link className={link} href="/devices">暂无设备，前往接入 →</Link></QuietState>}
       {query.data?.items.map(({ device: d, monitor: m }) => {
         const q = m.quality;
         return (
@@ -116,7 +119,7 @@ function Inbox({ source, selected, reset }: {
     },
   });
   return (
-    <section className={card} id="warnings" style={{ scrollMarginTop: 90 }}>
+    <section className={card + " scroll-mt-24"} id="warnings">
       <div className="flex flex-wrap items-center justify-between gap-3">
         <h2 className="text-base font-semibold">预警收件箱</h2>
         <Pager total={query.data?.total ?? 0} offset={offset} move={move} />
@@ -143,7 +146,7 @@ function Inbox({ source, selected, reset }: {
         </Link>
       </p>}
       {query.isLoading && <p>正在读取预警…</p>}
-      {query.data?.total === 0 && <p>此筛选范围内没有预警。</p>}
+      {query.data?.total === 0 && <QuietState icon="alert">此筛选范围内没有预警。</QuietState>}
       {query.data?.items.map(w => {
         const [name, unit] = metric[w.signal] ?? [w.signal, ""];
         return (
@@ -190,18 +193,37 @@ function Backlog() {
   return (
     <section className={card}>
       <h2 className="text-base font-semibold">采集节点与离线缓存</h2>
-      <p className="text-xs text-ink-muted">按节点最近一次心跳显示。离线时数据可能已变化。</p>
+      <p className="text-ink-muted text-xs">
+        按节点最近一次心跳显示。离线时数据可能已变化。
+      </p>
       {nodes.error && <p role="alert">{nodes.error.message}</p>}
-      {nodes.data?.items.length === 0 && <p>尚未收到节点心跳。文件和 HTTP 可直接写入。</p>}
-      {nodes.data?.items.map(n => (
-        <article key={n.id} className="space-y-1 break-all border-t border-rule pt-3">
-          <strong>{n.id} · {n.online ? "在线" : "离线"}</strong> · {stamp(n.heartbeat)}
-          {n.backlog == null ? <p>此心跳未提供缓存信息。</p> :
-            <p>待补传 {n.backlog} 条 · {bytes(n.backlog_bytes ?? 0)} · 已补传 {n.replayed ?? 0} 条 ·
-              隔离 {n.quarantined ?? 0} 条 · 丢弃 {n.dropped ?? 0} 条</p>}
+      {nodes.data?.items.length === 0 && (
+        <p>尚未收到节点心跳。文件和 HTTP 可直接写入。</p>
+      )}
+      {nodes.data?.items.map((n) => (
+        <article key={n.id} className="border-rule space-y-1 border-t pt-3 break-all">
+          <strong>
+            {n.id} · {n.online ? "在线" : "离线"}
+          </strong>{" "}
+          · {stamp(n.heartbeat)}
+          {n.backlog == null ? (
+            <p>此心跳未提供缓存信息。</p>
+          ) : (
+            <p>
+              待补传 {n.backlog} 条 · {bytes(n.backlog_bytes ?? 0)} · 已补传{" "}
+              {n.replayed ?? 0} 条 · 隔离 {n.quarantined ?? 0} 条 · 丢弃{" "}
+              {n.dropped ?? 0} 条
+            </p>
+          )}
           {!!n.oldest_pending && <p>最早积压于 {stamp(n.oldest_pending)}</p>}
-          {!!n.waiting_for_lease?.length && <p>等待重新取得采集租约 · {n.waiting_for_lease.join("、")}</p>}
-          {Object.entries(n.errors ?? {}).map(([k, e]) => <p key={k}>{k} · {e}</p>)}
+          {!!n.waiting_for_lease?.length && (
+            <p>等待重新取得采集租约 · {n.waiting_for_lease.join("、")}</p>
+          )}
+          {Object.entries(n.errors ?? {}).map(([k, e]) => (
+            <p key={k}>
+              {k} · {e}
+            </p>
+          ))}
         </article>
       ))}
     </section>
@@ -215,25 +237,61 @@ export default function MonitorPage() {
     select(id);
     document.getElementById("warnings")?.scrollIntoView({ behavior: "smooth" });
   }
+  const { data: fleet } = useFleetOverview();
   return (
-    <div className="space-y-5">
-      <div className="flex flex-wrap items-center justify-between gap-3">
-        <h1 className="text-2xl font-semibold">监测中心</h1>
-        <div className="flex gap-2">
-          {(["", "simulation", "live"] as const).map(k => (
-            <Button key={k} variant={k === source ? "primary" : "secondary"}
-              onClick={() => { setSource(k); select(""); }}>
-              {k === "live" ? "真机" : k === "simulation" ? "仿真" : "全部来源"}
-            </Button>
-          ))}
+    <div>
+      <PageHeading icon="monitor" title="监测中心" hint="跟踪整机风险、数据质量和预警处理进度">
+        <Link href="/devices" className="dd-secondary">
+          <ConsoleIcon name="device" />
+          设备管理
+        </Link>
+        <button
+          className="dd-primary"
+          type="button"
+          onClick={() => document.getElementById("warnings")?.scrollIntoView()}
+        >
+          <ConsoleIcon name="alert" />
+          预警收件箱
+        </button>
+      </PageHeading>
+      <ViewTabs
+        label="监测来源"
+        items={[
+          ["", "全部来源"],
+          ["simulation", "仿真"],
+          ["live", "真机"],
+        ]}
+        active={source}
+        onChange={(key) => {
+          setSource(key);
+          select("");
+        }}
+      />
+      <div className="dd-overview">
+        {!source && (
+        <StatGrid motifs={["scope", "flux", "prism", "signal"]}
+            cards={[
+              ["alert", "未读预警", fleet?.unread, "全部来源"],
+              ["monitor", "紧急预警", fleet?.unread_urgent, "持续触发且未读"],
+              ["device", "真机高风险", fleet?.live_urgent, "非文件来源 · 持续且未读"],
+              ["time", "在线节点", fleet?.nodes, "近 30 秒收到心跳"],
+            ]}
+          />
+        )}
+        <div className={source ? "dd-overview" : "dd-pair"}>
+          {source !== "live" && <FleetRisk source="simulation" focus={focus} />}
+          {source !== "simulation" && <FleetRisk source="live" focus={focus} />}
         </div>
+        <Quality key={source} source={source} focus={focus} />
+        <Inbox
+          key={source + selected}
+          source={source}
+          selected={selected}
+          reset={() => select("")}
+        />
+        <Backlog />
+        <FleetOperations />
       </div>
-      {source !== "live" && <FleetRisk source="simulation" focus={focus} />}
-      {source !== "simulation" && <FleetRisk source="live" focus={focus} />}
-      <Quality key={source} source={source} focus={focus} />
-      <Inbox key={source + selected} source={source} selected={selected} reset={() => select("")} />
-      <Backlog />
-      <FleetOperations />
     </div>
   );
 }

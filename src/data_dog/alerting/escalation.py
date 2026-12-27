@@ -114,7 +114,8 @@ class EscalationEngine:
         with session_scope(tenant_id=tenant_id) as s:
             entries = rows_to_entries(repo.list_rota(s, tenant_id=tenant_id))
         rota = current_oncall(entries, domain=domain, at=now, level=1)
-        if rota is None:
+        # current_oncall 会跳过空班，实际返回的级别可能高于部署允许的上限。
+        if rota is None or rota.level > settings.notify_max_level():
             return DispatchResult(False, reason="no_oncall")
 
         return self._deliver(tenant_id=tenant_id, alert=alert, rota=rota, now=now)
@@ -224,7 +225,7 @@ class EscalationEngine:
             return "no_next_level"
         domain = self._domain_of(alert)
         rota = current_oncall(entries, domain=domain, at=now, level=next_level)
-        if rota is None:
+        if rota is None or rota.level > max_level:
             # 下一级无人值班：无法升级。如实标（不静默），该行留待人工/运维处理。
             with session_scope(tenant_id=tenant_id) as s:
                 claimed = repo.claim_due_delivery(

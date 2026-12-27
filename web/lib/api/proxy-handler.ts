@@ -1,7 +1,8 @@
 /**
  * `/api/dd/*` — the console's server-side proxy to the data_dog service.
  *
- * The browser holds **no** credentials; this handler attaches them server-side.
+ * The upstream API key stays server-side. The optional site login uses a
+ * same-origin HttpOnly session cookie, scoped to the console API proxy.
  * See `lib/api/proxy.ts` for why (Next.js inlines `NEXT_PUBLIC_*` into the
  * client bundle) and for the config/auth rules.
  *
@@ -21,6 +22,25 @@ import {
 
 /** Response headers worth passing back to the browser. */
 const FORWARD_RESPONSE_HEADERS = ["content-type", "x-request-id", "traceparent"];
+const SESSION_COOKIE = "dd_site_session";
+const SAFE_SESSION = /^[A-Za-z0-9._~-]{24,512}$/;
+
+function sessionToken(headers: Headers): string {
+  const matches = (headers.get("cookie") ?? "").split(";").map(v => v.trim())
+    .filter(v => v.startsWith(SESSION_COOKIE + "="));
+  const token = matches.length === 1 ? matches[0]!.slice(SESSION_COOKIE.length + 1) : "";
+  return SAFE_SESSION.test(token) ? token : "";
+}
+
+function sameSiteWrite(req: Request): boolean {
+  const url = new URL(req.url);
+  const host = req.headers.get("host") ?? url.host;
+  const protocol = req.headers.get("x-forwarded-proto") === "https" ? "https:" : url.protocol;
+  const origin = req.headers.get("origin");
+  if (!origin || origin !== protocol + "//" + host) return false;
+  const site = req.headers.get("sec-fetch-site");
+  return !site || site === "same-origin";
+}
 
 function errorJson(
   status: number,
@@ -67,12 +87,21 @@ export async function proxyRequest(
   const isFleetStream =
     method === "GET" && /^v1\/fleet\/devices\/[^/]+\/stream$/.test(apiPath);
   const hasBody = method !== "GET" && method !== "HEAD";
+  const login = apiPath === "v1/admin/login" && method === "POST";
+  const logout = apiPath === "v1/admin/logout" && method === "POST";
+  const session = sessionToken(req.headers);
+  if (hasBody && (session || apiPath.startsWith("v1/admin/")) && !sameSiteWrite(req)) {
+    return errorJson(403, "denied", "请从控制台本身提交操作。");
+  }
+  const upstreamHeaders = buildUpstreamHeaders(req.headers, cfg, who.tenant);
+  upstreamHeaders.delete("X-DD-Admin-Session");
+  if (session && !login) upstreamHeaders.set("X-DD-Admin-Session", session);
 
   let upstream: Response;
   try {
     upstream = await fetch(target, {
       method,
-      headers: buildUpstreamHeaders(req.headers, cfg, who.tenant),
+      headers: upstreamHeaders,
       body: hasBody ? await req.arrayBuffer() : undefined,
       // Do not follow redirects implicitly: the browser sees the 3xx and the
       // service's own contract stays visible (same stance as the Python side).
@@ -91,6 +120,19 @@ export async function proxyRequest(
     if (value) headers.set(name, value);
   }
   headers.set("Cache-Control", "no-store");
+  // Only the trusted sign-in endpoint can issue a session, never browser headers.
+  // The upstream token is deliberately absent from the response allow-list.
+  if ((login && upstream.ok) || logout || (session && upstream.status === 401)) {
+    const token = login && upstream.ok ? upstream.headers.get("x-dd-session-token") : "";
+    if (login && upstream.ok && (!token || !SAFE_SESSION.test(token))) {
+      return errorJson(502, "unavailable", "登录响应不完整，请检查服务端版本。");
+    }
+    const secure = new URL(req.url).protocol === "https:" ||
+      req.headers.get("x-forwarded-proto") === "https";
+    headers.set("set-cookie", SESSION_COOKIE + "=" + (token || "") +
+      "; Path=/api/dd; HttpOnly; SameSite=Strict" + (secure ? "; Secure" : "") +
+      (token ? "" : "; Max-Age=0"));
+  }
   if (isFleetStream && upstream.ok && headers.get("content-type")?.startsWith("text/event-stream")) {
     headers.set("X-Accel-Buffering", "no");
     headers.set("Cache-Control", "no-store, no-transform");

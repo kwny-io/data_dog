@@ -1,0 +1,7 @@
+# Path to the original Compose configuration. Do not put credentials in this file.
+SITE_CONFIG=/etc/data-dog/pilot.conf
+SITE_PROJECT=data-dog-pilot
+# standard = one operator, orders = three personal accounts
+SITE_MODE=standard
+# 0 disables pruning. Set e.g. 14 after approving the retention policy.
+KEEP_BACKUPS=0

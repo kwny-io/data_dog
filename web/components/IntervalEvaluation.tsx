@@ -1,5 +1,6 @@
 "use client";
 
+import { QuietState } from "./Workspace";
 import Link from "next/link";
 import { useSearchParams } from "next/navigation";
 import { useState } from "react";
@@ -14,7 +15,7 @@ import { duration } from "@/lib/run-stats";
 const absent = {
   no_samples: "无遥测",
   no_candidate: "未触发候选",
-  no_report: "无调查报告",
+  no_report: "无可用调查报告",
   unresolved: "待人工或裁决不全",
   decided: "已判定",
 };
@@ -29,9 +30,12 @@ type Label = {
   kind: "normal" | "fault";
   note: string;
 };
+type Outcome = "tp" | "fp" | "tn" | "fn" | null;
 type Interval = Label & {
   rule: boolean | null;
   ai: boolean | null;
+  rule_outcome?: Outcome;
+  ai_outcome?: Outcome;
   status: keyof typeof absent;
   candidates: number;
 };
@@ -39,9 +43,24 @@ type Scores = {
   tp: number; fp: number; fn: number; tn: number; decided: number;
   precision: number | null; recall: number | null; f1: number | null;
   lead_s: number | null; timed_hits: number;
+  decided_normals?: number; decided_faults?: number;
+  false_positive_rate?: number | null; false_negative_rate?: number | null;
+  normal_label_union_s?: number; fp_per_24h_normal_label?: number | null;
+  lead_p25_s?: number | null; lead_p75_s?: number | null;
+};
+type SampleCounts = {
+  with_samples: number; no_samples: number; decided: number; undecided: number;
+  sampled_faults: number; decided_faults: number; decision_coverage: number | null;
+};
+type SampleSummary = {
+  fault_labels: number;
+  rule: SampleCounts;
+  ai: SampleCounts;
+  ai_undecided: { no_candidate: number; no_report: number; unresolved: number };
 };
 type Results = Page<Interval> & {
   paired: number;
+  sample_summary?: SampleSummary;
   rule: Scores;
   paired_rule: Scores;
   paired_ai: Scores;
@@ -51,7 +70,9 @@ type Results = Page<Interval> & {
   };
 };
 
-const percent = (n: number | null) => n == null ? "—" : (n * 100).toFixed(1) + "%";
+const percent = (n?: number | null) => n == null ? "—" : (n * 100).toFixed(1) + "%";
+const errorTag = (outcome?: Outcome) =>
+  outcome === "fp" ? "（误报）" : outcome === "fn" ? "（漏检）" : "";
 const message = (e: Error) =>
   e instanceof ApiError && typeof e.detail === "string" ? e.detail : e.message;
 function local(t?: number | null) {
@@ -61,26 +82,93 @@ function local(t?: number | null) {
 }
 const epoch = (date: string) => new Date(date).getTime() / 1000;
 
+function Coverage({ summary }: { summary: SampleSummary }) {
+  const pending = summary.ai_undecided;
+  return (
+    <div className="space-y-2">
+      <div className="grid gap-3 md:grid-cols-2">
+        {([["规则", summary.rule], ["AI", summary.ai]] as const).map(([name, counts]) => (
+          <section key={name} aria-label={name + "样本统计"}
+            className="space-y-1 rounded-lg border border-rule p-3 text-sm tabular-nums">
+            <h3 className="flex flex-wrap justify-between gap-x-3 font-semibold">
+              <span>{name} · 结论覆盖率</span>
+              <span>{percent(counts.decision_coverage)}</span>
+            </h3>
+            <p>有遥测 {counts.with_samples} 段 · 可判 {counts.decided} 段 · 未决 {counts.undecided} 段 · 无遥测 {counts.no_samples} 段</p>
+            <p>故障标注中，有遥测 {counts.sampled_faults} 段，可判 {counts.decided_faults} 段。</p>
+          </section>
+        ))}
+      </div>
+      {summary.ai.undecided > 0 && <p className="text-sm">
+        AI 未决明细 · 无候选 {pending.no_candidate} 段 · 无可用报告 {pending.no_report} 段 · 待人工或裁决不全 {pending.unresolved} 段
+      </p>}
+      <p className="text-xs text-ink-muted">
+        结论覆盖率 = 可判区间数 / 有遥测区间数。未决区间不计入该方法的评分，无遥测区间单列。分母为零时显示 —。
+      </p>
+    </div>
+  );
+}
+
 function Metrics({ results: r, estimated }: { results: Results; estimated: boolean }) {
   const runs = r.runs;
+  const scopes = [["规则 · 有遥测", r.rule], ["规则 · 共同样本", r.paired_rule],
+    ["AI · 共同样本", r.paired_ai]] as const;
+  const showRates = scopes.every(([, m]) => m.decided_normals != null && m.decided_faults != null);
   return (
     <div className="space-y-3">
-      <p>独立标注 {r.total} 段 · 有遥测 {r.rule.decided} 段 · 规则和 AI 可比较 {r.paired} 段 ·
-        AI 明确判定覆盖率 {percent(r.rule.decided ? r.paired / r.rule.decided : null)}</p>
+      <p>独立标注 {r.total} 段
+        {r.sample_summary && <> · 故障标注 {r.sample_summary.fault_labels} 段</>} · 规则和 AI 可比较 {r.paired} 段</p>
+      {r.sample_summary ? <Coverage summary={r.sample_summary} /> :
+        <p>有遥测 {r.rule.decided} 段 · AI 明确判定覆盖率 {percent(r.rule.decided ? r.paired / r.rule.decided : null)}</p>}
+      {showRates && <div className="space-y-2">
+        <div className="overflow-x-auto">
+          <table aria-label="误报与漏检" className="w-full whitespace-nowrap text-left text-sm tabular-nums">
+            <thead><tr>
+              {["范围", "正常可判段", "误报段", "误报率", "故障可判段", "漏检段", "漏检率",
+                "正常标注时长", "折算误报段 / 24 小时"].map(k =>
+                <th className="p-2" key={k}>{k}</th>)}
+            </tr></thead>
+            <tbody>
+              {scopes.map(([title, m]) => (
+                <tr key={title} className="border-t border-rule">
+                  <th scope="row" className="p-2 font-normal">{title}</th>
+                  <td className="p-2">{m.decided_normals}</td>
+                  <td className="p-2">{m.fp}</td>
+                  <td className="p-2">{percent(m.false_positive_rate)}</td>
+                  <td className="p-2">{m.decided_faults}</td>
+                  <td className="p-2">{m.fn}</td>
+                  <td className="p-2">{percent(m.false_negative_rate)}</td>
+                  <td className="p-2">{m.normal_label_union_s ? duration(m.normal_label_union_s * 1000) : "—"}</td>
+                  <td className="p-2">{m.fp_per_24h_normal_label?.toLocaleString("zh-CN", { maximumSignificantDigits: 4 }) ?? "—"}</td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+        <p className="text-xs text-ink-muted">
+          每个部件的同一标注最多记一段误报。按本设备可判的正常标注时长折算，不同部件的误报分别计数，重叠时长只算一次。
+          标注时长不能代表实际在线时长。无可判样本时相应比率显示 —。
+        </p>
+      </div>}
       <div className="overflow-x-auto">
-        <table className="w-full whitespace-nowrap text-left text-sm tabular-nums">
+        <table aria-label="检测表现与提前量" className="w-full whitespace-nowrap text-left text-sm tabular-nums">
           <thead><tr>
-            {["范围", "区间", "命中", "正确排除", "误报", "漏报", "精确率", "召回率", "F1", "提前量中位数"].map(k =>
+            {["范围", "区间", "命中", "正确排除", ...(showRates ? [] : ["误报", "漏报"]),
+              "精确率", "召回率", "F1", "提前量中位数"].map(k =>
               <th className="p-2" key={k}>{k}</th>)}
           </tr></thead>
           <tbody>
-            {([["规则 · 有遥测", r.rule], ["规则 · 共同样本", r.paired_rule],
-              ["AI · 共同样本", r.paired_ai]] as const).map(([title, m]) => (
+            {scopes.map(([title, m]) => (
               <tr key={title} className="border-t border-rule">
                 <td className="p-2">{title}</td>
-                {[m.decided, m.tp, m.tn, m.fp, m.fn, percent(m.precision), percent(m.recall),
-                  percent(m.f1), m.lead_s == null ? "—" : m.lead_s.toFixed(2) + " 秒（" + m.timed_hits + " 段）"]
+                {[m.decided, m.tp, m.tn, ...(showRates ? [] : [m.fp, m.fn]),
+                  percent(m.precision), percent(m.recall), percent(m.f1)]
                   .map((v, i) => <td className="p-2" key={i}>{v}</td>)}
+                <td className="p-2">
+                  {m.lead_s == null ? "—" : m.lead_s.toFixed(2) + " 秒（" + m.timed_hits + " 段）"}
+                  {m.lead_p25_s != null && m.lead_p75_s != null &&
+                    <span className="block text-xs text-ink-muted">P25–P75 为 {m.lead_p25_s.toFixed(2)} 至 {m.lead_p75_s.toFixed(2)} 秒</span>}
+                </td>
               </tr>
             ))}
           </tbody>
@@ -90,8 +178,10 @@ function Metrics({ results: r, estimated }: { results: Results; estimated: boole
         · 单次{estimated ? "估算" : "已记录"}费用均值 {runs.mean_usd == null ? "—" : "$" + runs.mean_usd.toFixed(6)}
         （{runs.priced} 次）</p>
       <p className="text-xs text-ink-muted">
-        规则按区间内首次规则候选起点统计。AI 仅对已有明确裁决的区间计分。
+        有遥测时，规则按候选是否命中规则判定，无候选按未触发计。AI 只要确认一条候选即判故障，存在候选且全部被排除才判正常。
+        共同样本仅含双方均可判的区间。
         提前量取人工故障时刻减首次命中的候选起点，AI 取被确认的候选起点，未扣调查时间。负值表示晚于故障。
+        {showRates && "有 4 段及以上的命中记录带故障时刻，才展示提前量的第 25 和 75 百分位。"}
         费用和耗时仅用有记录的成功调查，未计价显示 —。
       </p>
     </div>
@@ -297,9 +387,9 @@ function DeviceResults({ device }: { device: Device }) {
                 <Button size="sm" disabled={!!edit} onClick={() => select(item)}>修改或撤回</Button>
               </div>
               <p>{stamp(item.started)} 至 {stamp(item.ended)}{item.fault_at != null && " · 故障 " + stamp(item.fault_at)}</p>
-              <p>规则 {item.rule == null ? "缺少遥测" : item.rule ? "命中" : "未触发"} · AI {
+              <p>规则 {item.rule == null ? "缺少遥测" : item.rule ? "触发" : "未触发"}{errorTag(item.rule_outcome)} · AI {
                 item.ai == null ? absent[item.status] : item.ai ? "确认故障" : "排除故障"
-              } · 候选 {item.candidates} 条</p>
+              }{errorTag(item.ai_outcome)} · 候选 {item.candidates} 条</p>
               <p className="break-words text-ink-muted">{item.note}</p>
               <div className="flex flex-wrap gap-3">
                 {!component && <button type="button" className={link}
@@ -340,14 +430,18 @@ function EvaluationList({ initial }: { initial: string }) {
   return (
     <section className={card}>
       <h2 className="text-base font-semibold">独立区间评估 · 规则与 AI</h2>
-      <p className="text-xs text-ink-muted">分别按设备、部件匹配，再汇总所选设备全部标注。请覆盖未触发告警的正常和故障区间。</p>
+      <p className="text-xs text-ink-muted">
+        {source === "simulation" ? "仿真数据仅用于验证流程，不能代表现场预警精度。" : "真机结果仅覆盖已标注的设备、部件和工况。"}
+        按设备、部件匹配标注，请覆盖未触发告警的正常和故障区间。
+      </p>
       <div className="flex flex-wrap items-end gap-3">
         <label>数据来源<select className={field} value={source}
           onChange={e => { filter(e.target.value); pin(""); page(0); choose(""); }}>
           <option value="simulation">仿真</option><option value="live">真机</option>
         </select></label>
-        <label>设备<select className={field} value={device?.id ?? ""} disabled={!device}
+        <label className="min-w-48">设备<select className={field} value={device?.id ?? ""} disabled={!device}
           onChange={e => choose(e.target.value)}>
+          {!device && <option value="">暂无可选设备</option>}
           {data?.items.map(d => <option key={d.id} value={d.id}>{d.name || d.serial} · {d.serial}</option>)}
         </select></label>
         {pinned && <Button onClick={() => pin("")}>查看全部设备</Button>}
@@ -356,9 +450,9 @@ function EvaluationList({ initial }: { initial: string }) {
       </div>
       {inventory.isLoading && "正在读取设备…"}
       {inventory.error && <p role="alert">{message(inventory.error)}</p>}
-      {data?.total === 0 && <Link className={link} href="/devices">
+      {data?.total === 0 && <QuietState icon="device"><Link className={link} href="/devices">
         {pinned ? "未找到此设备，请核对设备档案 →" : "先登记此来源的设备 →"}
-      </Link>}
+      </Link></QuietState>}
       {device && <DeviceResults key={device.id} device={device} />}
     </section>
   );

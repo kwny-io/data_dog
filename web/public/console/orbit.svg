@@ -1,0 +1,32 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 128 128" fill="none">
+  <defs>
+    <radialGradient id="a" cx=".72" cy=".24" r=".84">
+      <stop stop-color="#dfcfff" stop-opacity=".56"/><stop offset=".4" stop-color="#8962ff" stop-opacity=".35"/>
+      <stop offset=".79" stop-color="#311575" stop-opacity=".45"/><stop offset="1" stop-color="#987aff" stop-opacity=".88"/>
+    </radialGradient>
+    <linearGradient id="b" x1=".12" y1="0" x2=".92" y2="1">
+      <stop stop-color="#9673ff"/><stop offset=".28" stop-color="#f7efff"/>
+      <stop offset=".68" stop-color="#a58cff"/><stop offset="1" stop-color="#7754ff"/>
+    </linearGradient>
+    <filter id="glow" x="-60%" y="-60%" width="220%" height="220%"><feGaussianBlur stdDeviation="3"/></filter>
+    <g id="grid" stroke="url(#b)" stroke-width=".72">
+      <ellipse rx="7" ry="41"/><ellipse rx="15" ry="41"/><ellipse rx="22.5" ry="41"/>
+      <ellipse rx="29" ry="41"/><ellipse rx="34.5" ry="41"/><ellipse rx="38.7" ry="41"/>
+    </g>
+    <path id="arc" d="M-56 0a56 16 0 1 0 112 0" stroke="url(#b)" stroke-width="2.1"/>
+    <g id="point"><circle r="5" fill="#9765ff" filter="url(#glow)"/><circle r="2.45" fill="#fff"/></g>
+  </defs>
+  <g transform="translate(64 64) rotate(-28)">
+    <ellipse rx="58" ry="46" stroke="#a988ff" stroke-dasharray="2 5" opacity=".52"/>
+    <path d="M-56 0a56 16 0 1 1 112 0" stroke="#af93ff" stroke-width="1.4" opacity=".63"/>
+    <circle r="41" stroke="#7f50ff" stroke-width="5" filter="url(#glow)"/>
+    <circle r="41" fill="url(#a)" stroke="url(#b)" stroke-width="1.6"/>
+    <use href="#grid" opacity=".68"/>
+    <g stroke="#c9b2ff" stroke-width=".75" opacity=".54">
+      <path d="M-41 0H41M-40 8Q0 12 40 8M-40-8Q0-4 40-8M-38 16Q0 21 38 16M-38-16Q0-11 38-16M-33 24Q0 29 33 24M-33-24Q0-19 33-24M-26 32Q0 36 26 32M-26-32Q0-28 26-32"/>
+    </g>
+    <use href="#arc" filter="url(#glow)"/><use href="#arc"/>
+    <use href="#point" x="35" y="12"/><use href="#point" x="-40" y="-11"/>
+    <use href="#point" x="6" y="-40"/>
+  </g>
+</svg>

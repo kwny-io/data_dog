@@ -1,6 +1,7 @@
 /node_modules
 /.next
 /.next-preview
+/.next-studio
 /out
 /build
 .env.local

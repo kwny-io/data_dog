@@ -1,6 +1,7 @@
 "use client";
 import { useQuery } from "@tanstack/react-query";
 import { api } from "@/lib/api/client";
+import { QuietState } from "./Workspace";
 import { Panel } from "./ui/primitives";
 
 export function FeedbackComparison() {
@@ -38,7 +39,7 @@ export function FeedbackComparison() {
         ) : q.isPending ? (
           "正在读取反馈"
         ) : !rows.length ? (
-          "暂无可比较样本。复核告警或录入维修结果后再查看。"
+          <QuietState icon="chart">暂无可比较样本。复核告警或录入维修结果后再查看。</QuietState>
         ) : (
           <>
             <p>

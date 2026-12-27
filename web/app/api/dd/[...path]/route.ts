@@ -6,6 +6,7 @@
  */
 import type { NextRequest } from "next/server";
 
+import { proxyEnvForRoute } from "@/lib/api/proxy";
 import { proxyRequest } from "@/lib/api/proxy-handler";
 
 export const dynamic = "force-dynamic";
@@ -15,7 +16,7 @@ type RouteContext = { params: Promise<{ path: string[] }> };
 
 async function handle(req: NextRequest, ctx: RouteContext): Promise<Response> {
   const { path } = await ctx.params;
-  return proxyRequest(req, path);
+  return proxyRequest(req, path, proxyEnvForRoute(req.method, path));
 }
 
 export {

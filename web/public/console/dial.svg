@@ -1,0 +1,29 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 128 128" fill="none">
+  <defs>
+    <linearGradient id="edge" x1=".2" y1="0" x2=".7" y2="1">
+      <stop stop-color="#c9f6ff"/><stop offset=".28" stop-color="#63cbff"/>
+      <stop offset=".66" stop-color="#3379f3"/><stop offset="1" stop-color="#99eaff"/>
+    </linearGradient>
+    <radialGradient id="face" cx=".33" cy=".32" r=".77">
+      <stop stop-color="#66dcff" stop-opacity=".35"/><stop offset=".8" stop-color="#102f74" stop-opacity=".62"/>
+      <stop offset="1" stop-color="#52c6ff" stop-opacity=".62"/>
+    </radialGradient>
+    <filter id="glow" x="-70%" y="-70%" width="240%" height="240%"><feGaussianBlur stdDeviation="2.8"/></filter>
+    <path id="hand" d="M0-23V0L16 9" stroke="#d9f8ff" stroke-linecap="round" stroke-linejoin="round" stroke-width="3.1"/>
+  </defs>
+  <g transform="translate(65 62) rotate(20) skewX(-7) scale(.88 1)">
+    <g stroke="url(#edge)">
+      <circle cx="-6" cy="7" r="46" fill="url(#face)"/>
+      <circle cx="-3" cy="4" r="46" opacity=".7"/>
+      <circle r="45" stroke-width="6" filter="url(#glow)"/>
+      <circle r="46" fill="url(#face)" stroke-width="2.3"/>
+      <circle r="41.5" opacity=".85"/>
+      <circle r="37" stroke-dasharray="1 2.875" stroke-width="2.4" opacity=".85"/>
+      <circle r="35" stroke-dasharray="1.7 16.63" stroke-width="6" transform="rotate(-1.4)"/>
+      <circle r="52" stroke-dasharray="35 12 2 4 11 11 2 6" opacity=".5"/>
+    </g>
+    <path d="M-31-33A45 45 0 0 1 39-22" stroke="#d7fbff" stroke-width="2.5" stroke-linecap="round"/>
+    <use href="#hand" filter="url(#glow)"/><use href="#hand"/>
+    <circle r="4" fill="#69cfff" stroke="#e4fcff" stroke-width="1.6"/>
+  </g>
+</svg>

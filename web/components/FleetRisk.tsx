@@ -1,4 +1,5 @@
 "use client";
+import { QuietState } from "./Workspace";
 
 import { useState } from "react";
 import Link from "next/link";
@@ -70,15 +71,20 @@ export function FleetRisk({ source, focus }: { source: Source; focus: (id: strin
           {[1, 7, 30, 90].map(n => <option key={n} value={n}>最近 {n} 天有更新</option>)}
         </select>
       </div>
-      <p className="text-xs text-ink-muted">
-        优先显示近期仍在触发的紧急预警，再按持续预警、复发次数和紧急记录数排序。
-        同部件同指标恢复后再次触发才计复发。回放按写入或更新时间纳入，单独标明。
-        预警仅作为复核线索，不能确认故障原因。
-      </p>
+      <details className="text-xs text-ink-muted">
+        <summary className="cursor-pointer">查看排序规则与预警范围</summary>
+        <p className="mt-2">
+          优先显示近期仍在触发的紧急预警，再按持续预警、复发次数和紧急记录数排序。
+          同部件同指标恢复后再次触发才计复发。回放按写入或更新时间纳入，单独标明。
+        </p>
+      </details>
+      {!!data?.items.length && (
+        <p className="text-xs text-ink-muted">预警仅作为复核线索，不能确认故障原因。</p>
+      )}
       {query.isLoading && <p>正在汇总预警…</p>}
       {query.error && <p role="alert">{query.error.message}</p>}
       {data?.truncated && <p role="status">仅统计最近更新的 10,000 条记录，排行和复发次数可能不完整。</p>}
-      {data?.total === 0 && <p>此时间范围内没有预警记录。</p>}
+      {data?.total === 0 && <QuietState icon="monitor">此时间范围内没有预警记录。</QuietState>}
       {data?.items.map((r, i) => (
         <article key={r.device_id} className="space-y-2 border-t border-rule pt-3">
           <div className="flex flex-wrap items-center justify-between gap-2">

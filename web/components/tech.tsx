@@ -125,7 +125,7 @@ export function CopyId({
 
   return (
     <span className={clsx("group/id inline-flex items-center gap-1", className)}>
-      <code className="reading text-[11px] text-ink-faint">{display}</code>
+      <code className="reading text-[12px] leading-5 text-ink-faint">{display}</code>
       <button
         type="button"
         onClick={copy}

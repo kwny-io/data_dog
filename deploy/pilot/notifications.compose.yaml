@@ -1,0 +1,13 @@
+# Explicit opt-in. Combine with compose.pilot.yaml and orders.compose.yaml.
+# Keep the outbound network exclusive to the API. No new host ports.
+services:
+  api:
+    networks: [notifications_outbound]
+    environment:
+      DD_ORDER_PROXY_TOKEN: ${PILOT_ORDER_PROXY_TOKEN:?configure orders.compose.yaml first}
+      DD_NOTIFY_ENABLED: "1"
+      DD_NOTIFY_ALLOW_PRIVATE: "0"
+      DD_IM_WEBHOOK_URL: ${PILOT_IM_WEBHOOK_URL:?set an approved IM webhook outside the repository}
+
+networks:
+  notifications_outbound: {}

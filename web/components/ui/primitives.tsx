@@ -3,22 +3,6 @@ import clsx from "clsx";
 import { TONE_CLASS, type Tone } from "@/lib/domain";
 import { HScroll } from "@/components/ui/hscroll";
 
-/* ------------------------------------------------------------------ Panel *
- * A holographic plate: frosted glass over the orb field, soft rounded corners,
- * a spectrum shimmer along the top edge, and a cool halo. Hierarchy comes from
- * glow weight and the top rule, not from stacked drop shadows.
- *
- * The header is treated as its own stratum, not a title bar:
- *   - a short spectrum *rake* at the left edge marks the section the way a nav
- *     rail and the logo frame do — one ornament language across the console;
- *   - the header separates from the body with a hairline that fades out to the
- *     right, so it never competes with the top-edge shimmer for attention.
- *
- * No pointer-tracked spotlight: a highlight following the cursor across every
- * panel made the console read as a demo rather than an instrument. The border,
- * the top rule and the hover lift carry the affordance; nothing needs to follow
- * the mouse. */
-
 export function Panel({
   children,
   className,
@@ -39,45 +23,31 @@ export function Panel({
   /** A fixed aside, pinned to the right of the header (e.g. a status chip).
    *  Distinct from `actions`, which holds controls. */
   aside?: React.ReactNode;
-  /** Draw the spectrum shimmer along the top edge. On by default. */
+  /** Apply the standard panel shadow. */
   accent?: boolean;
   /** Warm the border + deepen the halo on hover. Off for nested/static plates. */
   lift?: boolean;
-  /** `plate` is the full holographic surface (glass + halo + border).
-   *  `quiet` drops all three for a thin, borderless field: a low-alpha tint and
-   *  a single hairline above the header, nothing else. Use it for panels that
-   *  are supporting detail rather than the view's focal point — ten equally-lit
-   *  plates on one screen have no hierarchy, which reads as weight, not depth. */
+  /** Use quiet for supporting sections. */
   variant?: "plate" | "quiet";
   as?: "section" | "div" | "article";
 }) {
   const quiet = variant === "quiet";
   return (
     <Tag
+      data-accent={accent && !quiet}
       className={clsx(
-        // `relative` is explicit rather than incidental: the accent span is
-        // absolutely positioned. `.glass` happens to establish a containing
-        // block via backdrop-filter, but relying on that would tie the accent's
-        // geometry to a filter detail.
-        "relative overflow-hidden rounded-[var(--radius-token)]",
+        "dd-panel relative overflow-hidden",
         quiet
           ? "bg-panel/40 ring-1 ring-rule/40"
           : clsx("glass glow border border-rule", lift && "lift"),
         className,
       )}
     >
-      {accent && !quiet && (
-        <span
-          aria-hidden
-          data-panel-shimmer
-          className="pointer-events-none absolute inset-x-0 top-0 z-10 h-px bg-gradient-to-r from-transparent via-spec-violet/60 to-transparent"
-        />
-      )}
       {(title || actions || aside) && (
-        <header className="relative z-[1] flex items-baseline justify-between gap-4 border-b border-rule px-4 py-2.5">
-          <div className="panel-rake min-w-0 pl-2.5">
+        <header className="relative z-[1] flex flex-wrap items-center justify-between gap-3 border-b border-rule px-5 py-4">
+          <div className="min-w-0">
             {title && (
-              <h2 className="text-[13px] font-semibold tracking-wide text-ink">{title}</h2>
+              <h2 className="text-base font-semibold text-ink">{title}</h2>
             )}
             {subtitle && <p className="mt-0.5 text-xs text-ink-muted">{subtitle}</p>}
           </div>
@@ -126,7 +96,7 @@ export function MetricTile({
 
   if (hero) {
     return (
-      <div className={clsx("px-1 py-1", className)} data-metric-hero>
+      <div className={clsx("px-1 py-1", className)}>
         <div className="eyebrow">{label}</div>
         {pending ? (
           <span className="reading mt-2 block text-[64px] font-semibold leading-none text-ink-faint">
@@ -145,11 +115,7 @@ export function MetricTile({
             {unit && <span className="text-sm text-ink-muted">{unit}</span>}
           </div>
         )}
-        <span
-          aria-hidden
-          data-datum-bar
-          className={clsx("mt-3 block h-0.5 w-12 rounded-full bg-current", c.text)}
-        />
+        <span aria-hidden className={clsx("mt-3 block h-0.5 w-12 rounded-full bg-current", c.text)} />
         {hint && <div className="mt-2 text-xs text-ink-faint">{hint}</div>}
       </div>
     );
@@ -174,11 +140,7 @@ export function MetricTile({
           {unit && <span className="text-xs text-ink-muted">{unit}</span>}
         </div>
       )}
-      <span
-        aria-hidden
-        data-datum-bar
-        className={clsx("mt-2 block h-0.5 w-8 rounded-full bg-current", c.text)}
-      />
+      <span aria-hidden className={clsx("mt-2 block h-0.5 w-8 rounded-full bg-current", c.text)} />
       {hint && <div className="mt-1.5 text-xs text-ink-faint">{hint}</div>}
     </Panel>
   );
@@ -202,6 +164,7 @@ export function Badge({
   const c = TONE_CLASS[tone];
   return (
     <span
+      data-dd-badge={tone}
       className={clsx(
         "inline-flex items-center gap-1.5 rounded-full border px-2 py-0.5 text-xs font-medium",
         c.text,
@@ -324,7 +287,7 @@ export function EmptyState({
   icon?: React.ReactNode;
 }) {
   return (
-    <div className={clsx("flex flex-col items-center justify-center px-6 py-14 text-center", className)}>
+    <div data-dd-empty="" className={clsx("flex flex-col items-center justify-center px-6 py-14 text-center", className)}>
       {icon && <div className="mb-3 text-ink-faint">{icon}</div>}
       <p className="text-sm font-medium text-ink">{title}</p>
       {hint && <p className="mt-1.5 max-w-md text-xs leading-relaxed text-ink-muted">{hint}</p>}
@@ -379,15 +342,16 @@ export function Button({
 }) {
   const variants = {
     primary:
-      "bg-spectrum text-on-primary border-transparent shadow-[0_0_22px_-6px_var(--glow-ring)] hover:brightness-110",
+      "bg-primary text-on-primary border-transparent hover:bg-primary-hover",
     secondary: "bg-panel/50 text-ink border-rule-strong hover:bg-paper-sunken",
     ghost: "bg-transparent text-ink-muted border-transparent hover:bg-paper-sunken hover:text-ink",
     danger: "bg-panel/50 text-critical border-critical hover:bg-critical-soft",
   } as const;
-  const sizes = { sm: "px-2.5 py-1 text-xs", md: "px-3.5 py-1.5 text-sm" } as const;
+  const sizes = { sm: "min-h-8 px-3 py-1 text-xs", md: "min-h-10 px-4 py-2 text-sm" } as const;
   return (
     <button
       {...props}
+        data-dd-button={variant}
       className={clsx(
         "relative inline-flex items-center justify-center gap-1.5 rounded-[var(--radius-token)] border font-medium transition-all",
         "disabled:cursor-not-allowed disabled:opacity-50",

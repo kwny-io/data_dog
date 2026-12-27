@@ -228,7 +228,7 @@ function jobErrorCode(job: InvestigationJob): ApiErrorCode {
 // ---------------------------------------------------------------- request
 
 interface RequestOptions {
-  method?: "GET" | "POST";
+  method?: "GET" | "POST" | "PUT";
   body?: unknown;
   ctx?: RequestContext;
   timeoutMs?: number;
@@ -337,6 +337,14 @@ export async function request<T>(path: string, opts: RequestOptions = {}): Promi
     });
   }
 
+  // Readiness has a documented non-2xx response with actionable checks.
+  // Proxy failures and other endpoints still follow normal error handling.
+  if (path === "/readyz" && res.status === 503 && body && typeof body === "object"
+      && "status" in body && body.status === "not_ready"
+      && "checks" in body && body.checks && typeof body.checks === "object"
+      && !Array.isArray(body.checks)) {
+    return body as T;
+  }
   // A FastAPI HTTPException (the /v1/telemetry identity check) returns a bare
   // `{detail: "..."}` with no envelope — handle that second shape too (§2).
   if (!res.ok) {

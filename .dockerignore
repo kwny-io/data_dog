@@ -30,3 +30,15 @@ mcp_servers
 scripts
 ui
 third_party
+
+# Local worktrees, assistant state and SQLite sidecar files
+.dev-logs
+.claude
+*.db-shm
+*.db-wal
+*.sqlite-journal
+*.sqlite-shm
+*.sqlite-wal
+*.sqlite3-journal
+*.sqlite3-shm
+*.sqlite3-wal
