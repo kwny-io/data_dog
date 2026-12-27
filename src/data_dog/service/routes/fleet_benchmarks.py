@@ -106,7 +106,7 @@ def _summary(samples: list[Sample]) -> dict[str, Any]:
         buckets: dict[int, list[float]] = defaultdict(list)
         for sample in samples:
             v = sample.metrics.get(signal)
-            if type(v) in (int, float) and abs(v) <= 1e7 and math.isfinite(v):
+            if (type(v) is int or type(v) is float) and abs(v) <= 1e7 and math.isfinite(v):
                 buckets[int(sample.at)].append(v if signal == "temperature" else abs(v))
         windows[signal] = len(buckets)
         values[signal] = (median(median(v) for v in buckets.values())

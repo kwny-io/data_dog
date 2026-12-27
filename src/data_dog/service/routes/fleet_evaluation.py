@@ -8,7 +8,7 @@ from bisect import bisect_right
 from collections import Counter, defaultdict
 from datetime import datetime, timezone
 from statistics import median, quantiles
-from typing import Any, Literal
+from typing import Any, Literal, TypeGuard
 
 from fastapi import APIRouter, Depends, HTTPException, Query
 from pydantic import BaseModel, ConfigDict, Field
@@ -187,7 +187,7 @@ def _metrics(rows: list[dict[str, Any]], mode: str) -> dict[str, Any]:
 
 
 def _cost(usage: dict[str, Any], prices: tuple[float, float] | None) -> float | None:
-    def valid(value: Any) -> bool:
+    def valid(value: Any) -> TypeGuard[int | float]:
         return type(value) in (int, float) and 0 <= value <= 1e18 and math.isfinite(value)
 
     if prices is not None:

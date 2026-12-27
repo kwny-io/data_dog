@@ -349,12 +349,12 @@ def manage(tenant: str, actor: str, action: str, body: dict[str, Any],
             if set(body) != {"days"} or type(days) is not int or not 1 <= days <= 3650:
                 raise HTTPException(422, "保留天数须为 1 至 3650 的整数")
             plan = _plan(catalog, root, tenant, days)
-            preview_id, now = uuid.uuid4().hex, time.time()
+            new_preview_id, now = uuid.uuid4().hex, time.time()
             catalog.execute("DELETE FROM previews WHERE expires<=? OR (tenant=? AND actor=?)",
                             (now, tenant, actor))
             catalog.execute("INSERT INTO previews VALUES (?,?,?,?,?,?)",
-                            (preview_id, tenant, actor, now + 300, days, json.dumps(plan)))
-            return {**plan, "preview_id": preview_id, "expires_at": now + 300}
+                            (new_preview_id, tenant, actor, now + 300, days, json.dumps(plan)))
+            return {**plan, "preview_id": new_preview_id, "expires_at": now + 300}
         if action == "cleanup":
             preview_id = body.get("preview_id")
             if set(body) != {"preview_id", "confirm"} or body.get("confirm") != "确认清理" \

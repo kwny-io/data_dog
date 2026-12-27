@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import logging
 import os
+import sys
 import tempfile
 from contextlib import contextmanager
 from pathlib import Path
@@ -152,7 +153,7 @@ def _write_lock(root: Path):
     # Lock a stable sidecar, not the inode replaced by os.replace. Closing the
     # handle releases the lock on both platforms, including on worker exit.
     with (root / ".settings.lock").open("a+b") as lock:
-        if os.name == "nt":
+        if sys.platform == "win32":
             import msvcrt
 
             lock.seek(0)

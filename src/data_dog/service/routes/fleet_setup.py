@@ -186,7 +186,7 @@ def _diagnose(s: Session, tenant: str, spec: Profile, device: FleetDevice | None
     def add(title: str, level: str, message: str) -> None:
         checks.append({"title": title, "level": level, "message": message})
 
-    if device is None and s.get(FleetDevice, (tenant, key)):
+    if device is None and s.get(FleetDevice, (tenant, key)) is not None:
         add("设备编号", "fail", "该环境已有此编号，请在设备列表编辑已有设备。")
     if spec.channel == "mqtt":
         others = s.query(FleetDevice.config).filter(
@@ -224,7 +224,7 @@ def _diagnose(s: Session, tenant: str, spec: Profile, device: FleetDevice | None
     else:
         add("文件模式", "info", "只导入历史记录，不判断设备在线状态。")
 
-    preview = []
+    preview: list[dict[str, Any]] = []
     recent: dict[str, set[float]] = {}
     frames: _Frames = defaultdict(list)
     skew = False
@@ -293,7 +293,9 @@ def preflight(spec: Profile, tenant: str = Depends(require_tenant)):
 def connection(key: str, tenant: str = Depends(require_tenant)):
     with session_scope(tenant_id=tenant) as s:
         row = get_device(s, tenant, key)
-        spec = Profile(serial=row.serial, source=row.source, channel=row.channel,
-                       topic=row.config.get("topic", ""), firmware=row.config["firmware"],
-                       enabled=bool(row.enabled), revision=row.revision)
+        spec = Profile.model_validate({
+            "serial": row.serial, "source": row.source, "channel": row.channel,
+            "topic": row.config.get("topic", ""), "firmware": row.config["firmware"],
+            "enabled": bool(row.enabled), "revision": row.revision,
+        })
         return _diagnose(s, tenant, spec, row)

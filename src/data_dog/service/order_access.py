@@ -116,7 +116,9 @@ def check_participant(actor: str, action: str, details: dict[str, Any]) -> None:
     if action == "repair" and actor != owner:
         raise HTTPException(403, "仅工单负责人可提交维修")
     if action in ("pass", "return"):
-        repair = next((e for e in reversed(details["history"]) if e["action"] == "repair"), {})
+        repair: dict[str, Any] = next(
+            (e for e in reversed(details["history"]) if e["action"] == "repair"), {}
+        )
         technician = repair.get("actor")
         if not isinstance(technician, str) or not _LOGIN.fullmatch(technician):
             raise HTTPException(403, "缺少可信维修人记录，无法复检")

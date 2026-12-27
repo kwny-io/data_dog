@@ -3,6 +3,7 @@
 import json
 import math
 from statistics import fmean, pstdev
+from typing import TypeGuard
 
 # Standard LowState axes, as in fleet_setup. Do not infer legacy knee/calf names.
 _JOINTS = tuple(
@@ -13,9 +14,9 @@ _JOINTS = tuple(
 _LIMIT_C = 3.0  # Exercise only. This is not a device safety limit.
 
 
-def _number(value: object) -> bool:
+def _number(value: object) -> TypeGuard[int | float]:
     # Same numeric domain as service.fleet.ingest, including rejection of bool.
-    return type(value) in (int, float) and abs(value) <= 1e7 and math.isfinite(value)
+    return (type(value) is int or type(value) is float) and abs(value) <= 1e7 and math.isfinite(value)
 
 
 def _payload(raw: object) -> dict:
@@ -31,7 +32,7 @@ def _payload(raw: object) -> dict:
 
 
 def _compare(samples: list[tuple[dict, dict]], frames: int) -> dict:
-    errors = {"temperature": [], "torque": [], "q": []}
+    errors: dict[str, list[float]] = {"temperature": [], "torque": [], "q": []}
     complete = current = 0
     for observed, reference in samples:
         current += _number(observed.get("current"))
@@ -81,7 +82,7 @@ def analyze_calibration(case: dict) -> dict:
     references = case.get("reference")
     if not isinstance(references, dict):
         references = {}
-    samples = {joint: [] for joint in _JOINTS}
+    samples: dict[str, list[tuple[dict, dict]]] = {joint: [] for joint in _JOINTS}
     seen_ids, seen_slots = set(), set()
     duplicates = invalid = unmatched = 0
     for event in case.get("events") or ():

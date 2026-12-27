@@ -3,7 +3,7 @@ from __future__ import annotations
 
 import math
 from statistics import mean, median
-from typing import Any
+from typing import Any, TypedDict
 
 from .data_plane.forecast import forecast_to_threshold, series_from_rows
 
@@ -33,13 +33,22 @@ def lifetime(cycles: list[float], age: float) -> dict[str, Any]:
     return out
 
 
+class _Metric(TypedDict):
+    value: float
+    limit: float
+    eta_h: float | None
+    over: bool
+    time: float
+    samples: int
+
+
 def condition(rows: list[dict[str, Any]], limits: dict[str, float]) -> list[dict[str, Any]]:
     groups: dict[str, list[dict[str, Any]]] = {}
     for row in rows:
         groups.setdefault(row["component_ref"], []).append(row)
     result = []
     for part, batch in groups.items():
-        metrics = {}
+        metrics: dict[str, _Metric] = {}
         warnings = []
         penalties = []
         for name, threshold in limits.items():

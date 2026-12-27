@@ -20,7 +20,7 @@ _VERSION_PATTERN = re.compile(r"(?:0|[1-9][0-9]{0,5})(?:\.(?:0|[1-9][0-9]{0,5}))
 
 
 def _release_summary(directory: Path) -> dict:
-    empty = {"current": None, "previous": None, "staged": None, "actions": []}
+    empty: dict[str, object] = {"current": None, "previous": None, "staged": None, "actions": []}
     root = directory / "releases"
     try:
         if not root.exists() and not root.is_symlink():

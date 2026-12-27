@@ -269,7 +269,7 @@ def describe_monitor(device: FleetDevice, checkpoint: FleetMonitor | None,
     valid = {k: j for k, j in joints.items() if latest is not None and latest - j["time"] <= 5}
     # The older MuJoCo emitter calls the middle joint knee and the distal joint calf.
     # Resolve the naming convention per leg, without modifying the original evidence.
-    expected = set()
+    expected: set[str] = set()
     ambiguous = False
     for leg in LEGS:
         prefix = f"joint_motor.{leg}_"

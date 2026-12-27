@@ -40,7 +40,9 @@ def _temperatures(events: list[dict], device: FleetDevice) -> list[NormalizedTel
         except (ValueError, OverflowError):
             continue
         temp = data.get("temperature") if isinstance(data, dict) else None
-        if type(temp) not in (int, float) or abs(temp) > 1e7 or not math.isfinite(temp):
+        if type(temp) is not int and type(temp) is not float:
+            continue
+        if abs(temp) > 1e7 or not math.isfinite(temp):
             continue
         seen.add(eid)
         readings.append(NormalizedTelemetryEvent(
@@ -58,7 +60,7 @@ def _first_urgent(device: FleetDevice, readings: list[NormalizedTelemetryEvent])
     engine = create_engine("sqlite:///:memory:")
     try:
         Base.metadata.create_all(engine, tables=[
-            FleetMonitor.__table__, FleetMinute.__table__, FleetWarning.__table__,
+            Base.metadata.tables[model.__tablename__] for model in (FleetMonitor, FleetMinute, FleetWarning)
         ])
         urgent = select(FleetWarning.warning_id).filter_by(
             tenant_id=device.tenant_id, device_id=device.device_id, component=_COMPONENT,

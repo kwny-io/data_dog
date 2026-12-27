@@ -35,7 +35,7 @@ def summarize_forecasts(rows: list[dict[str, Any]]) -> dict[str, Any]:
     groups: dict[tuple[str, str], list[dict[str, Any]]] = defaultdict(list)
     for row in rows:
         groups[row["device_sn"], row["component_ref"]].append(row)
-    items = []
+    items: list[dict[str, Any]] = []
     for (device, component), batch in groups.items():
         for signal, threshold in thresholds.items():
             if not isfinite(threshold):
