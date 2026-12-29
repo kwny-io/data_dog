@@ -6,6 +6,8 @@ import importlib.util
 import json
 import os
 import socket
+import subprocess
+import sys
 import tempfile
 from pathlib import Path
 
@@ -43,6 +45,20 @@ def _json(stress, capsys, *argv, code=0):
     result = json.loads(out)
     assert result["ok"] is (code == 0)
     return result
+
+
+def test_standalone_cli_creates_tables_in_fresh_process(tmp_path):
+    # In-process tests can inherit registered ORM tables from other test modules.
+    script = Path(__file__).resolve().parents[1] / "tools" / "fleet_stress.py"
+    run = subprocess.run(
+        [sys.executable, str(script), "--seconds", "1", "--hz", "1", "--json"],
+        cwd=tmp_path, capture_output=True, encoding="utf-8", timeout=60,
+    )
+    assert run.returncode == 0, run.stdout
+    report = json.loads(run.stdout)
+    assert report["ok"] is True
+    assert report["accepted"] == report["rows"] == report["replay"]["duplicates"] == 12
+    assert report["replay"]["accepted"] == 0
 
 
 @pytest.mark.parametrize(("devices", "seconds"), [(1, 10), (5, 1), (10, 1)])

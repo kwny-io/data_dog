@@ -87,7 +87,7 @@ def _local_sessions(url: str) -> Iterator[Any]:
     from data_dog import plane_runtime as runtime
     from data_dog.state import factory
     from data_dog.state.memory import InMemoryStateStore
-    from data_dog.storage import db
+    from data_dog.storage import db, models  # noqa: F401  Register ORM tables before create_all.
 
     # CLI only. Isolate cached candidate/rate state even when tests invoke main twice.
     previous = factory._state, factory._rate, runtime._state
