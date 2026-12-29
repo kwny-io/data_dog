@@ -26,9 +26,8 @@ import Lenis from "lenis";
  *   3. route change            → resync to top, because Lenis holds its own
  *      animated target that a bare window.scrollTo(0,0) would fight.
  *
- * Nested vertical scrollers would need `data-lenis-prevent`; this app currently
- * has none (grep: no overflow-y-auto), and the only overflow-x scrollers are
- * horizontal, which Lenis's vertical orientation ignores.
+ * AppShell's sidebar uses `data-lenis-prevent` so it can scroll independently
+ * when the viewport is too short to display all navigation items.
  */
 export function SmoothScroll() {
   const lenisRef = useRef<Lenis | null>(null);

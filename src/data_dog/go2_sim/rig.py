@@ -83,6 +83,12 @@ KT_JOINT = MOTOR_PARAMS["kt"] * GEAR_RATIO       # ≈1.583 N·m/A（关节侧�
 
 
 def _fit(img, width: int, height: int):
+    if img.shape[:2] == (height, width):
+        return img
+    return np.asarray(_fit_image(img, width, height))
+
+
+def _fit_image(img, width: int, height: int):
     """把渲染出的整幅画面按**长边等比**缩放再居中裁切到目标尺寸。
 
     不直接 `resize((w,h))`：那样会把 16:10 的渲染拉伸成任意比例，狗会
@@ -92,16 +98,19 @@ def _fit(img, width: int, height: int):
 
     out = Image.fromarray(img)
     if out.size == (width, height):
-        return img
+        return out
     scale = max(width / out.width, height / out.height)
     # `Image.LANCZOS` 在 Pillow 12 里只剩运行期兼容别名，类型存根已移除；
     # 走 `Image.Resampling.LANCZOS`（Pillow 9.1+）既是存根支持的写法，
     # 也是官方推荐写法。本仓 pin 的是 pillow>=10.0，不会掉回旧名。
-    mid = out.resize((max(1, round(out.width * scale)),
-                      max(1, round(out.height * scale))), Image.Resampling.LANCZOS)
+    mid = out if scale == 1.0 else out.resize(
+        (max(1, round(out.width * scale)), max(1, round(out.height * scale))),
+        Image.Resampling.LANCZOS)
+    if mid.size == (width, height):
+        return mid
     left = (mid.width - width) // 2
     top = (mid.height - height) // 2
-    return np.asarray(mid.crop((left, top, left + width, top + height)))
+    return mid.crop((left, top, left + width, top + height))
 
 
 def _quat_to_mat(q: tuple[float, float, float, float]) -> np.ndarray:
@@ -455,6 +464,7 @@ class Go2Sim:
 
         # 渲染器惰性创建（不进仿真热路径，只有要画面时才建）
         self._renderer = None
+        self._jpeg_rgb: np.ndarray | None = None
         self._camera = None
         self._gl_thread: int | None = None    # 建 GL 上下文的线程（见 render_frame）
         self._close_pending = False           # 跨线程调 close，等仿真线程收尾
@@ -930,8 +940,13 @@ class Go2Sim:
         请求都没来得及记）。所以控制台走 `SimSession` 的帧缓存：
         仿真线程渲染，HTTP 线程只读已经编码好的字节。
         """
-        width = max(64, min(int(width), self.OFFSCREEN_W))
-        height = max(48, min(int(height), self.OFFSCREEN_H))
+        return _fit(self._render_rgb(reuse=False), *self._viewport(width, height))
+
+    def _viewport(self, width: int, height: int) -> tuple[int, int]:
+        return (max(64, min(int(width), self.OFFSCREEN_W)),
+                max(48, min(int(height), self.OFFSCREEN_H)))
+
+    def _render_rgb(self, *, reuse: bool):
         with self._lock:
             if self._renderer is None:
                 # 记住是谁把 GL 上下文建起来的；之后换线程调用会直接崩，
@@ -959,18 +974,24 @@ class Go2Sim:
             cam = self._camera
             if renderer is None or cam is None:
                 raise RuntimeError("渲染器初始化失败：_renderer/_camera 仍为 None")
-            # 相机跟随机身，否则狗跑出画面
-            cam.lookat[:] = [float(self._data.qpos[0]),
-                             float(self._data.qpos[1]), 0.20]
-            cam.azimuth = 130
             if threading.get_ident() != self._gl_thread:
                 raise RuntimeError(
                     "MuJoCo 离屏渲染只能在建渲染器的线程调用"
                     f"（建在 {self._gl_thread}，现在 {threading.get_ident()}）。"
                     "HTTP 层请用 SimSession.frame_jpeg() 读缓存帧。")
+            # 相机跟随机身，否则狗跑出画面
+            cam.lookat[:] = [float(self._data.qpos[0]),
+                             float(self._data.qpos[1]), 0.20]
+            cam.azimuth = 130
             renderer.update_scene(self._data, camera=cam)
-            img = renderer.render()
-        return _fit(img, width, height)
+            if not reuse:
+                return renderer.render()
+            # JPEG 在同一线程同步编码，复用 2.93 MiB 的像素缓冲即可。
+            # 直接返回给 render_frame 调用方的数组仍独立拥有数据。
+            if self._jpeg_rgb is None:
+                self._jpeg_rgb = np.empty((self.OFFSCREEN_H, self.OFFSCREEN_W, 3),
+                                          dtype=np.uint8)
+            return renderer.render(out=self._jpeg_rgb)
 
     def render_jpeg(self, width: int = 640, height: int = 400,
                     quality: int = 78, t: float | None = None) -> bytes:
@@ -980,8 +1001,7 @@ class Go2Sim:
         """
         import io
 
-        from PIL import Image
-        out = Image.fromarray(self.render_frame(width=width, height=height))
+        out = _fit_image(self._render_rgb(reuse=True), *self._viewport(width, height))
         buf = io.BytesIO()
         out.save(buf, "JPEG", quality=quality)
         return buf.getvalue()
@@ -1001,6 +1021,7 @@ class Go2Sim:
                     return
                 self._renderer.close()
                 self._renderer = None
+                self._jpeg_rgb = None
                 self._gl_thread = None
 
     # ---------------------------------------------------------------- 视图

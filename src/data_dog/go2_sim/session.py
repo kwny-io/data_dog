@@ -120,6 +120,7 @@ class SimSession:
         self._frame_t = 0.0
         self._frame_lock = threading.Lock()
         self._last_render = 0.0
+        self._render_retry_delay = 0.0
         # 单次渲染的尺寸。页面只有一块画面，尺寸变化意味着换设备/改窗口，
         # 演示里不会频繁发生，所以按需更新而不做多档缓存。
         self._frame_size = (880, 550)
@@ -315,19 +316,26 @@ class SimSession:
         if self.frame_hz <= 0:
             return
         now = time.monotonic()
-        if now < self._last_render + 1.0 / self.frame_hz:
+        if now < self._last_render + max(1.0 / self.frame_hz, self._render_retry_delay):
             return
         self._last_render = now
         w, h = self._frame_size
-        t = self.sim.snapshot()["t"]
         try:
+            t = self.sim.snapshot()["t"]
             jpg = self.sim.render_jpeg(width=w, height=h)
         except Exception as e:              # noqa: BLE001
-            # 无 GL 的机器上不该让整个演示挂掉：记一次原因，之后不再重试。
+            # 旧图继续以 200 返回会让用户把冻结画面当成实时画面。
+            # 内存压力消退后仅由当前仿真线程重试，不跨线程重建 GL。
             with self._frame_lock:
+                self._frame = b""
                 self._frame_error = f"{type(e).__name__}: {e}"
-            self.frame_hz = 0.0
+                if isinstance(e, MemoryError):
+                    self._render_retry_delay = min(30.0, max(1.0, 2 * self._render_retry_delay))
+                else:
+                    # GL 不可用等错误仍停用渲染，避免反复初始化导致崩溃。
+                    self.frame_hz = 0.0
             return
+        self._render_retry_delay = 0.0
         with self._frame_lock:
             self._frame = jpg
             self._frame_t = float(t)

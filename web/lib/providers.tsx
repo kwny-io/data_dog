@@ -45,7 +45,15 @@ export function Providers({
   // 挂载后再读 cookie 算出**代理真实生效**的租户。
   const [effective, setEffective] = useState(tenant);
   useEffect(() => {
-    const fromCookie = readCookieValue(document.cookie, TENANT_COOKIE_NAME);
+    let fromCookie: string | null = null;
+    if (tenants.length) {
+      try {
+        fromCookie = readCookieValue(document.cookie, TENANT_COOKIE_NAME);
+      } catch {
+        // Restricted storage or an invalid cookie must not unmount the console.
+        // This is a display hint only. The server still validates every request.
+      }
+    }
     setEffective(effectiveTenant(tenant, tenants, fromCookie));
   }, [tenant, tenants]);
 
@@ -84,8 +92,12 @@ const THEME_KEY = "dd-theme";
 
 function readStoredTheme(): Theme {
   if (typeof window === "undefined") return "dark";
-  const v = window.localStorage.getItem(THEME_KEY);
-  return v === "light" || v === "dark" || v === "system" ? v : "dark";
+  try {
+    const v = window.localStorage.getItem(THEME_KEY);
+    return v === "light" || v === "dark" || v === "system" ? v : "dark";
+  } catch {
+    return "dark";
+  }
 }
 
 function systemPrefersDark(): boolean {

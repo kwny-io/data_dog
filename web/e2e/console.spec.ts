@@ -46,6 +46,20 @@ async function whoami(page: Page): Promise<WhoAmI> {
 const TENANT_BADGE = "tenant-badge";
 
 test.describe("控制台外壳：服务端代理 / 凭据 / 租户", () => {
+  test("切换侧栏后可以进入设备页并返回首页", async ({ page }) => {
+    await page.goto("/");
+    await expect(page.getByTitle(/服务就绪/)).toBeVisible();
+    await page.getByRole("button", { name: "收起导航" }).click();
+    await page.getByRole("button", { name: "展开导航" }).click();
+    const devices = page.getByRole("navigation", { name: "主导航" })
+      .getByRole("link", { name: "设备", exact: true });
+    await devices.click();
+    await expect(page).toHaveURL(/\/devices$/);
+    await expect(devices).toHaveAttribute("aria-current", "page");
+    await page.getByRole("link", { name: "遥测故障调查台" }).click();
+    await expect(page).toHaveURL(/\/$/);
+  });
+
   test("页面加载后 /readyz 经服务端代理返回「就绪」，租户徽标显示服务端租户", async ({
     page,
   }) => {

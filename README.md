@@ -44,7 +44,7 @@
 | **能交付** | FastAPI（存活/就绪分离）+ Dockerfile + compose（Caddy 自动 HTTPS）+ Helm chart（含 PrometheusRule） |
 | **测试全离线确定性** | `pytest -q` 本机全绿，fake provider，无需 API Key、不联网；真 PG / Redis 两腿由 CI 实测 |
 
-**规模**：源码 223 个 Python 文件 / 46049 行，测试 199 个文件 / 42205 行（199 个测试文件，全离线跑）；前端 `web/` 为 Next.js 15 控制台（174 个 TS/TSX 文件）；5 份正式事件 JSON Schema；46 个 `make` 命令（另有 `help`）。
+**规模**：源码 223 个 Python 文件 / 46167 行，测试 199 个文件 / 42427 行（199 个测试文件，全离线跑）；前端 `web/` 为 Next.js 15 控制台（176 个 TS/TSX 文件）；5 份正式事件 JSON Schema；46 个 `make` 命令（另有 `help`）。
 
 ---
 
@@ -67,6 +67,13 @@ data-dog test      # 交互窗：挑候选调查，一轮可连续跑多个，�
 ### 起服务与前端
 
 Windows 上可双击根目录的 [启动台.cmd](启动台.cmd)，打开[本地服务启动台](http://127.0.0.1:8790/)。需要项目已有的 `.venv`，前端另需 Node.js 和 `web/node_modules`。每张卡片可以独立启动。点击「一键启动」会先自检，依次启动后端和控制台，仿真器按需单独启动。已就绪的服务会直接显示入口。
+
+同时运行仿真器时，建议在启动前端前先从项目根目录运行以下 PowerShell 命令。启动台会优先使用单独构建的控制台，减少切换页面时的编译等待和内存占用。源码比构建新或缺少构建时会回到开发模式。更新前端后可停止前端服务并重新构建。
+
+```powershell
+$env:NEXT_DIST_DIR = ".next-launch"
+try { npm --prefix web run build } finally { Remove-Item Env:NEXT_DIST_DIR }
+```
 
 单站点需要分配账号时，请先阅读[管理中心使用说明](docs/admin-integration.md)，再双击 [admin-setup.cmd](admin-setup.cmd) 创建首个管理员。启用后，业务 API 也需要本站会话。已有外部采集端或工单身份代理的部署请先核对接入方式。
 

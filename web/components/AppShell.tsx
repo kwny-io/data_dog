@@ -1,6 +1,6 @@
 "use client";
 
-import Link from "next/link";
+import Link, { useLinkStatus } from "next/link";
 import { usePathname } from "next/navigation";
 import { useEffect, useRef, useState } from "react";
 import { ThemeToggle } from "@/components/ThemeToggle";
@@ -9,7 +9,7 @@ import { TenantBadge } from "@/components/TenantBadge";
 import { HealthBadge } from "@/components/HealthBadge";
 import { WarningBadge } from "@/components/FleetSummary";
 import { Logo } from "@/components/Logo";
-import { ConsoleIcon } from "./ConsoleIcon";
+import { ConsoleIcon, type IconName } from "./ConsoleIcon";
 import { AccountControl, AdminGate, useSiteSession } from "./AdminGate";
 
 const groups = [
@@ -56,6 +56,16 @@ const adminGroups = [
 const adminPages = adminGroups.flatMap((group) => [...group.items]);
 const pages = [...groups.flatMap((group) => [...group.items]), ...adminPages];
 
+function NavItem({ icon, label }: { icon: IconName; label: string }) {
+  const { pending } = useLinkStatus();
+  return (
+    <>
+      <ConsoleIcon name={pending ? "time" : icon} size={19} />
+      <span>{pending ? "正在打开…" : label}</span>
+    </>
+  );
+}
+
 export function AppShell({ children }: { children: React.ReactNode }) {
   const pathname = usePathname();
   const session = useSiteSession();
@@ -101,7 +111,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
   }
   return (
     <div className="dd-shell" data-compact={compact} data-workspace={adminPage ? "admin" : "business"}>
-      <aside className="dd-side">
+      <aside className="dd-side" data-lenis-prevent>
         <Link href="/" aria-label="遥测故障调查台" className="dd-brand">
           <Logo />
         </Link>
@@ -118,8 +128,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
                   aria-label={label}
                   aria-current={current?.[0] === href ? "page" : undefined}
                 >
-                  <ConsoleIcon name={icon} size={19} />
-                  <span>{label}</span>
+                  <NavItem icon={icon} label={label} />
                 </Link>
               ))}
             </div>
@@ -127,8 +136,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
           {(adminPage || entry) && <div className="dd-group dd-switch">
             <Link href={adminPage ? "/" : entry!} title={adminPage ? "返回业务控制台" : "管理中心"}
               aria-label={adminPage ? "返回业务控制台" : "管理中心"}>
-              <ConsoleIcon name={adminPage ? "overview" : "settings"} size={19} />
-              <span>{adminPage ? "业务控制台" : "管理中心"}</span>
+              <NavItem icon={adminPage ? "overview" : "settings"} label={adminPage ? "业务控制台" : "管理中心"} />
               <ConsoleIcon name="next" size={15} />
             </Link>
           </div>}

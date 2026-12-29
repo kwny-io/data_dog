@@ -1,5 +1,6 @@
 /node_modules
 /.next
+/.next-launch
 /.next-preview
 /.next-studio
 /out

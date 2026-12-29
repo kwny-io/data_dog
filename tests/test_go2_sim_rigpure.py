@@ -15,14 +15,21 @@
 """
 from __future__ import annotations
 
+import io
+import threading
+from types import SimpleNamespace
+from unittest.mock import Mock
+
 import numpy as np
 import pytest
+from PIL import Image
 
 from data_dog.go2_sim.rig import (
     _COMPONENT_TO_JOINT,
     _JOINT_TO_COMPONENT,
     MOTOR_TEMP_CEILING,
     TELEMETRY_HZ,
+    Go2Sim,
     SimConfig,
     Telemetry,
     _fit,
@@ -37,6 +44,40 @@ from data_dog.go2_sim.subsystems import (
 )
 
 # ---------------------------------------------------------------- 帧缩放
+
+def test_render_jpeg_reuses_private_rgb_buffer_only_on_owner_thread() -> None:
+    sim = Go2Sim.__new__(Go2Sim)
+    sim.OFFSCREEN_W, sim.OFFSCREEN_H = 160, 100
+    sim._lock = threading.Lock()
+    sim._gl_thread = threading.get_ident()
+    sim._camera = SimpleNamespace(lookat=[0, 0, 0])
+    sim._data = SimpleNamespace(qpos=[0, 0])
+    sim._jpeg_rgb = None
+    renderer = Mock()
+    sim._renderer = renderer
+
+    def render(*, out=None):
+        pixels = np.empty((100, 160, 3), dtype=np.uint8) if out is None else out
+        pixels.fill(127)
+        return pixels
+
+    renderer.render.side_effect = render
+    jpg = sim.render_jpeg(80, 60)
+    assert Image.open(io.BytesIO(jpg)).size == (80, 60)
+    first = renderer.render.call_args.kwargs["out"]
+    sim.render_jpeg(160, 100)
+    assert renderer.render.call_args.kwargs["out"] is first
+    assert not np.shares_memory(first, sim.render_frame(160, 100))
+    sim._gl_thread = -1
+    with pytest.raises(RuntimeError, match="线程"):
+        sim.render_jpeg()
+    assert renderer.render.call_count == 3
+    sim._gl_thread = threading.get_ident()
+    sim.close()
+    assert sim._jpeg_rgb is None
+    renderer.close.assert_called_once()
+    print("PASS test_render_jpeg_reuses_private_rgb_buffer_only_on_owner_thread")
+
 
 def test_fit_returns_same_array_when_size_matches() -> None:
     """尺寸一致时**原样返回**，不白跑一次 LANCZOS 重采样。

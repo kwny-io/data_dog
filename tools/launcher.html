@@ -35,7 +35,9 @@ article{background:white;box-shadow:0 6px 18px #1c3a6907,0 2px 4px #1c3a6904;bor
 .tag:before{content:"";width:7px;height:7px;background:currentColor;border-radius:50%}
 [data-state="ready"] .tag{color:#087550;background:#e5f8ef}
 [data-state="starting"] .tag{color:var(--blue);background:#ecf2ff}
-[data-state="failed"] .tag,[data-state="busy"] .tag,[data-state="unready"] .tag,[data-state="slow"] .tag,[data-state="lost"] .tag{color:#a43c13;background:#ffefdf}
+[data-state="failed"] .tag,[data-state="busy"] .tag,[data-state="unready"] .tag,[data-state="slow"] .tag,[data-state="lost"] .tag,
+[data-state="assets"] .tag,[data-state="stopped"] .tag,[data-state="catalog"] .tag,
+[data-state="render"] .tag,[data-state="memory"] .tag{color:#a43c13;background:#ffefdf}
 .art{width:100%;height:166px;margin:6px auto 10px;color:var(--accent);stroke-linecap:round;stroke-linejoin:round;stroke:currentColor;stroke-width:2}
 .soft{fill:var(--tint)}.deep{fill:var(--shade)}
 h2{font-size:22px;letter-spacing:.02em}
@@ -264,8 +266,15 @@ for (const button of drillButtons) button.onclick = () => updateDrill(button.dat
 updateDrill();
 const cards = Array.from(document.querySelectorAll('article'));
 const labels = {off:'未启动',ready:'运行中',starting:'启动中',failed:'启动失败',
+  assets:'脚本未就绪',stopped:'仿真已停止',catalog:'控制数据异常',
+  render:'画面异常',memory:'渲染内存不足',
   busy:'端口占用',unready:'未就绪',slow:'启动超时',lost:'连接中断'};
 const tips = {
+  assets:'控制台页面已响应，交互脚本尚未加载。请稍后刷新，若持续异常请检查 .dev-logs/launcher-web.log。',
+  stopped:'仿真服务已响应，但仿真线程未运行。请检查 .dev-logs/launcher-sim.log 后重启仿真器。',
+  catalog:'暂时无法读取姿态或故障列表，请稍后刷新或检查 .dev-logs/launcher-sim.log。',
+  render:'仿真仍在运行，画面可能停留在上一帧。请打开仿真器查看渲染状态。',
+  memory:'仿真仍在运行，画面可能停留在上一帧。请先释放内存，再打开仿真器检查画面。',
   busy:'端口已被占用或服务暂时没有响应，请稍后刷新。',
   slow:'进程仍在运行，请检查 .dev-logs 目录中的日志。',
   unready:'后端尚未就绪，请检查数据库和服务日志。',
@@ -274,7 +283,7 @@ const tips = {
 function summary(){
   if (cards.some(c => !c.dataset.state)) return;
   const count = state => cards.filter(c => c.dataset.state === state).length;
-  const ready = count('ready');
+  const ready = count('ready') + count('render') + count('memory');
   const starting = count('starting');
   document.querySelector('#summary').textContent =
     ready + ' / 3 个服务正在运行' + (starting ? '，' + starting + ' 个正在启动。' :
@@ -292,7 +301,7 @@ function paint(card, result){
   if (port) card.querySelector('.mono').textContent = ':' + port;
   const link = card.querySelector('a');
   const button = card.querySelector('button');
-  link.hidden = state !== 'ready';
+  link.hidden = !['ready','render','memory'].includes(state);
   if (!link.hidden) link.href = 'http://127.0.0.1:' + port + card.dataset.link;
   button.hidden = !link.hidden;
   button.disabled = !['off','failed'].includes(state);
@@ -303,7 +312,10 @@ function paint(card, result){
 }
 async function check(card, start = false){
   if (card.pending) {
-    if (start) card.startRequested = true;
+    if (start) {
+      card.startRequested = true;
+      paint(card, {state:'starting'});
+    }
     return;
   }
   card.pending = true;
@@ -311,7 +323,7 @@ async function check(card, start = false){
   try {
     const result = await fetch((start ? '/start/' : '/status/') + card.id, {
       method:start ? 'POST' : 'GET', headers:{'X-Data-Dog':'launcher'},
-      signal:AbortSignal.timeout(20000)
+      signal:AbortSignal.timeout(30000)
     });
     if (!result.ok) throw Error();
     paint(card, await result.json());
@@ -363,7 +375,7 @@ async function workspace(action){
     const start = action === 'start';
     const response = await fetch(checking ? '/environment' : start ? '/workspace/start' : '/workspace', {
       method: start ? 'POST' : 'GET', headers:{'X-Data-Dog':'launcher'},
-      signal: AbortSignal.timeout(25000)
+      signal: AbortSignal.timeout(35000)
     });
     if (!response.ok && response.status !== 409) throw Error();
     const data = await response.json();

@@ -103,5 +103,7 @@ def test_web_probe_only_checks_fixed_local_login_after_redirect(monkeypatch):
     spec.loader.exec_module(module)
     monkeypatch.setattr(module, "available", lambda port: False)
     module.fetch = Mock(side_effect=[(307, b""), (200, "/_next/ 遥测故障调查台".encode())])
+    module.web_scripts_ready = Mock(return_value=True)
     assert module.probe("web") == "ready"
     assert [call.args for call in module.fetch.call_args_list] == [(3000, "/"), (3000, "/login")]
+    module.web_scripts_ready.assert_called_once_with(3000, "/_next/ 遥测故障调查台".encode())

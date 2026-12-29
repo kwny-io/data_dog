@@ -25,6 +25,8 @@ from __future__ import annotations
 
 import io
 import json
+import shutil
+import subprocess
 import sys
 import time
 import types
@@ -457,15 +459,48 @@ def test_render_failure_disables_rendering_instead_of_killing_session(
     异常路径还要走 traceback 构造）。宁可没有画面，也不能没有仿真。
     """
     sess, sim = fake_rig(SimConfig(posture="stand"), frame_hz=1000.0)
+    sess._frame = b"stale"
     sim.render_error = RuntimeError("no GL context")
     sess._render_if_due()
     st = sess.frame_state()
     assert "RuntimeError: no GL context" in st["error"], st
     assert st["hz"] == 0.0, st
+    assert sess.frame_jpeg() == b""
 
     sess._render_if_due()
     assert sim.render_calls == 1, sim.render_calls
     print("PASS test_render_failure_disables_rendering_instead_of_killing_session")
+
+
+def test_render_recovers_from_memory_error_without_serving_stale_frames(fake_rig) -> None:
+    sess, sim = fake_rig(SimConfig(posture="stand"), frame_hz=2.0)
+    sess._render_if_due()
+    assert sess.frame_jpeg()
+
+    sim.render_error = MemoryError("Unable to allocate 2.93 MiB")
+    sess._last_render -= 1
+    sess._render_if_due()
+    assert sess.frame_jpeg() == b""
+    assert sess.frame_state()["hz"] == 2.0
+    assert "MemoryError" in sess.frame_state()["error"]
+    for delay in (1, 2, 4, 8, 16, 30, 30):
+        assert sess._render_retry_delay == delay
+        before = sim.render_calls
+        sess._render_if_due()
+        assert sim.render_calls == before
+        sess._last_render -= delay
+        sess._render_if_due()
+        assert sim.render_calls == before + 1
+
+    sim.t = 32.5
+    sim.render_error = None
+    sess._last_render -= 30
+    sess._render_if_due()
+    assert sess.frame_jpeg()
+    assert sess.frame_state()["t"] == sim.t
+    assert sess.frame_state()["error"] is None
+    assert sess._render_retry_delay == 0
+    print("PASS test_render_recovers_from_memory_error_without_serving_stale_frames")
 
 
 def test_render_is_throttled_by_wall_clock(fake_rig) -> None:
@@ -1239,6 +1274,67 @@ def test_index_serves_console_html(client) -> None:
     assert "text/html" in r.headers["content-type"]
     assert "<html" in r.text.lower()
     print("PASS test_index_serves_console_html")
+
+
+def test_console_controls_survive_catalog_and_render_errors(client) -> None:
+    """直接执行本地页面脚本。模拟故障列表失联、内存不足、操作拒绝和恢复。"""
+    node = shutil.which("node")
+    if not node:
+        pytest.skip("运行控制台脚本需要 Node.js")
+    c, _app = client
+    script = c.get("/").text.split("<script>")[1].split("</script>")[0]
+    setup = """
+const assert = require('assert').strict;
+const window = {matchMedia: () => ({matches:false})};
+const setInterval = () => {}, setTimeout = () => {};
+const elements = {}, speed = {dataset:{speed:'4'}, classList:{toggle(){}}};
+const document = {
+  querySelector: id => elements[id] ||= {
+    dataset:{}, clientWidth:900, clientHeight:600, classList:{toggle(){}},
+    removeAttribute(key) { delete this[key]; }
+  },
+  querySelectorAll: id => id.includes('data-speed') ? [speed] : []
+};
+const snapshot = {speed:1, paused:false, t:25000, frame:{hz:2, error:'MemoryError'}};
+let reject = false;
+const fetch = async (path, options) => {
+  if (path === '/api/faults' || reject && path === '/api/control')
+    return {ok:false,status:503};
+  if (path === '/api/control') Object.assign(snapshot, JSON.parse(options.body));
+  return {ok:true, json:async () => ({...snapshot,ok:true}), blob:async () => new Blob()};
+};
+"""
+    checks = """
+setImmediate(async () => {
+  assert.match($('#catalogNote').textContent, /重试/);
+  assert.match($('#frameNote').textContent, /内存不足.*重试/);
+  assert.equal($('#frame').dataset.url, undefined);
+  assert.equal($('#pauseBtn').disabled, false);
+  await $('#pauseBtn').onclick();
+  assert.equal(snapshot.paused, true);
+  assert.equal($('#pauseBtn').textContent, '继续');
+  await speed.onclick();
+  assert.equal(snapshot.speed, 4);
+  reject = true;
+  await $('#pauseBtn').onclick();
+  assert.match($('#controlNote').textContent, /HTTP 503/);
+  assert.equal($('#pauseBtn').disabled, false);
+  // Let the command's in-flight status read finish before simulating recovery.
+  await new Promise(resolve => setImmediate(resolve));
+  snapshot.frame = {hz:2,t:25000,bytes:10};
+  await tickState();
+  await tickFrame();
+  assert.equal($('#frameNote').textContent, '');
+  assert.ok($('#frame').dataset.url);
+  renderState({...snapshot, paused:false, t:35000});
+  assert.match($('#frameNote').textContent, /过期/);
+  assert.equal($('#frame').dataset.url, undefined);
+});
+"""
+    r = subprocess.run([node, "--unhandled-rejections=strict", "-"], input=setup + script + checks,
+                       capture_output=True, encoding="utf-8", timeout=15)
+    assert r.returncode == 0, r.stderr
+    print("PASS test_console_controls_survive_catalog_and_render_errors")
 
 
 def test_shutdown_stops_session_and_closes_mqtt(monkeypatch) -> None:

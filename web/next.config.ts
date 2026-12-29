@@ -1,10 +1,13 @@
 import type { NextConfig } from "next";
 
+const launcherBuild = process.env.NEXT_DIST_DIR === ".next-launch";
+
 const config: NextConfig = {
   devIndicators: false,
   reactStrictMode: true,
-  // standalone output keeps the Docker image small (multi-stage build in Dockerfile)
-  output: "standalone",
+  // The local launcher uses next start and shares the host with the API and simulator.
+  // Other builds retain the standalone server used by the Docker image.
+  ...(launcherBuild ? { experimental: { cpus: 1 } } : { output: "standalone" as const }),
   poweredByHeader: false,
   eslint: { ignoreDuringBuilds: false },
   typedRoutes: true,

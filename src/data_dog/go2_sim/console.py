@@ -183,6 +183,10 @@ button{font-family:inherit;font-size:13px;font-weight:500;color:var(--t1);
 button:hover{background:var(--pan-fill-2)}
 button:active{transform:scale(.97)}
 button:focus-visible{outline:2px solid var(--blue);outline-offset:2px}
+button:disabled,select:disabled{cursor:wait;opacity:.55}
+#controlNote,#catalogNote,#linkNote,#frameNote{font-size:12px;line-height:1.45;color:var(--t2)}
+#controlNote.bad,#catalogNote,#linkNote,#frameNote{color:#B3261E}
+#catalogNote:not(:empty),#linkNote:not(:empty),#frameNote:not(:empty){margin-top:6px}
 button.on{background:var(--blue);color:#fff;font-weight:600}
 button.danger{background:var(--red-soft);color:var(--red);font-weight:600}
 button.danger:hover{background:rgba(255,69,58,.2)}
@@ -237,27 +241,22 @@ input[type=range]{width:100%;accent-color:var(--blue);cursor:pointer;
 .hl{display:flex;flex-direction:column;gap:0}
 .hl .row{padding:6px 0;font-size:12.5px}
 
-@media (max-width:1180px){
-  #tl,#tr,#bl,#br{width:calc(50vw - 30px)}
-  #tl{left:16px;top:16px;width:calc(50vw - 24px)}
-  #tr{right:16px;top:16px;width:calc(50vw - 24px)}
-  /* 与宽屏同一条：矮屏左列上下两块会顶，让 #bl 滚动而不是盖住 #tl。
-     同式：顶边 = C - 16，要求 C - 16 >= 16 + #tl 高 + 间距 13。
-     窄屏 #tl 实测 301（16→317），故 C = 16+301+13+16 = 346，取 350。 */
-  #bl{left:16px;bottom:16px;width:calc(50vw - 24px);
-    max-height:calc(100vh - 350px)}
-  /* 这里原来写的是 max-height:38vh。1024×768 下 38vh=291px，而这块内容要
-     446px（12 行关节就占 255），flex 挤压把关节表压到 52px、候选列表压到
-     11px——两处都只剩一两行。窄屏时该按"上方 #tr 之下的剩余空间"取高，
-     不按视口比例。320 与宽屏那条同义：上边距 16 + #tr 高约 268 + 间距 12
-     + 下边距 16（窄屏字号更小，#tr 也矮一点，这里取宽屏实测值偏保守）。 */
-  #br{right:16px;bottom:16px;width:calc(50vw - 24px);
-    max-height:calc(100vh - 320px);
-    /* 窄屏空间不足，面板整体滚动（.pan 已设 overflow:auto）。
-       子项一律不许收缩，否则 flex 会先压扁关节表、再压没候选列表。 */
-    overflow:auto}
+/* 窄窗口的两列浮层会遮住几乎全部画面。让画面与控制并排，其他面板向下滚动。 */
+@media (max-width:1180px),(max-height:500px){
+  html,body{height:auto;overflow:auto}
+  body{display:grid;grid-template-columns:minmax(300px,34%) minmax(0,1fr);
+    align-items:start;gap:12px;padding:12px}
+  #stage{position:relative;height:clamp(300px,48vh,500px);border-radius:var(--r)}
+  #frame{object-fit:contain}
+  #tl,#tr,#bl,#br{position:static;width:100%;max-height:none}
+  #bl{order:-1}
+  #br{grid-column:1 / -1}
   #br > *{flex:none}
   .big{font-size:34px}
+}
+@media (max-width:660px){
+  body{grid-template-columns:minmax(0,1fr)}
+  #stage{order:-2;height:clamp(150px,32vh,320px)}
 }
 </style>
 </head>
@@ -292,19 +291,22 @@ input[type=range]{width:100%;accent-color:var(--blue);cursor:pointer;
 
 <!-- 左下：控制 -->
 <section class="pan" id="bl">
-  <div class="ttl">控制</div>
+  <div class="ttl">控制 <span id="controlNote" role="status"></span></div>
+  <div id="linkNote" role="status">连接中…</div>
+  <div id="frameNote" role="status"></div>
   <div class="seg" id="speedSeg">
     <button data-speed="1">1x</button>
     <button data-speed="4">4x</button>
     <button data-speed="15">15x</button>
-    <button id="pauseBtn">暂停</button>
+    <button id="pauseBtn" disabled>暂停</button>
   </div>
   <div class="ttl" style="margin-top:14px">运行中注入</div>
-  <select id="faultSel"></select>
+  <select id="faultSel" disabled aria-label="选择故障"></select>
+  <div id="catalogNote" role="status"></div>
   <div class="lbl"><span>严重度</span><b id="sevVal">1.00</b></div>
   <input type="range" id="sev" min="0.1" max="1.5" step="0.05" value="1">
   <div class="btns" style="margin-top:8px">
-    <button class="danger" id="injectBtn">注入故障</button>
+    <button class="danger" id="injectBtn" disabled>注入故障</button>
     <button id="clearBtn">恢复正常</button>
   </div>
   <div class="btns" style="margin-top:8px" id="postureBtns"></div>
@@ -333,14 +335,61 @@ const $ = s => document.querySelector(s);
 const fmt = (v, n=2) => (v==null||Number.isNaN(v)) ? '—' : Number(v).toFixed(n);
 const num = v => (v==null) ? '—' : Number(v).toLocaleString('en-US');
 
-let state = {posture:'stand', speed:1, paused:false};
+let state = null, pending = false, generation = 0;
+const note = $('#controlNote');
+function message(text, error=false){
+  note.textContent = text;
+  note.classList.toggle('bad', error);
+}
+function updateButtons(){
+  document.querySelectorAll('#bl button').forEach(b => b.disabled = pending);
+  $('#pauseBtn').disabled = pending || !state;
+  $('#injectBtn').disabled = pending || !$('#faultSel').value;
+  $('#faultSel').disabled = pending || !$('#faultSel').value;
+}
+
+// 包括读取响应体在内都要有截止时间，断线时不能一直占用连接。
+async function request(path, body, image=false){
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), 5000);
+  try {
+    const options = {signal:controller.signal, cache:'no-store'};
+    if (body) Object.assign(options, {method:'POST',
+      headers:{'Content-Type':'application/json'}, body:JSON.stringify(body)});
+    const r = await fetch(path, options);
+    if (!r.ok) throw new Error('HTTP ' + r.status);
+    return await (image ? r.blob() : r.json());
+  } finally { clearTimeout(timer); }
+}
+
+async function command(path, body, label){
+  if (pending) return;
+  pending = true;
+  generation++;
+  updateButtons();
+  message('正在提交…');
+  try {
+    const ack = await request(path, body);
+    if (ack.ok !== true) throw new Error('操作未确认');
+    if (path === '/api/control') {
+      state = {...state, speed:ack.speed, paused:ack.paused};
+      renderControls(state);
+    }
+    message(label);
+  } catch (e) {
+    const reason = e.name === 'AbortError' ? '超时，请核对状态' :
+      e.message.startsWith('HTTP ') ? e.message : '请检查连接';
+    message('操作未确认 · ' + reason, true);
+  } finally {
+    pending = false;
+    updateButtons();
+    tickState();
+  }
+}
 
 // ---------------------------------------------------------------- 故障库
-let FAULTS = [];
 async function loadFaults(){
-  const r = await fetch('/api/faults');
-  const d = await r.json();
-  FAULTS = d.faults;
+  const d = await request('/api/faults');
   const sel = $('#faultSel');
   const layers = {};
   for (const f of d.faults){
@@ -371,50 +420,45 @@ async function loadFaults(){
     b.textContent = p.label;
     b.dataset.posture = p.key;
     b.title = p.load_note;
-    b.onclick = () => resetSim({posture:p.key});
+    b.onclick = () => command('/api/reset', {posture:p.key}, '已重置为' + p.label);
     pb.appendChild(b);
   }
+  updateButtons();
+  $('#catalogNote').textContent = '';
 }
 
 // ---------------------------------------------------------------- 控制
 document.querySelectorAll('#speedSeg button[data-speed]').forEach(b => {
-  b.onclick = async () => {
-    await fetch('/api/control', {method:'POST',
-      headers:{'Content-Type':'application/json'},
-      body: JSON.stringify({speed: Number(b.dataset.speed)})});
-  };
+  b.onclick = () => command('/api/control', {speed:Number(b.dataset.speed)},
+    '倍率已设为 ' + b.dataset.speed + 'x');
 });
-$('#pauseBtn').onclick = async () => {
-  await fetch('/api/control', {method:'POST',
-    headers:{'Content-Type':'application/json'},
-    body: JSON.stringify({paused: !state.paused})});
-};
+$('#pauseBtn').onclick = () => command('/api/control', {paused:!state.paused},
+  state.paused ? '已继续' : '已暂停');
 $('#sev').oninput = e => $('#sevVal').textContent = fmt(e.target.value,2);
-$('#injectBtn').onclick = async () => {
-  await fetch('/api/inject', {method:'POST',
-    headers:{'Content-Type':'application/json'},
-    body: JSON.stringify({key: $('#faultSel').value,
-                          severity: Number($('#sev').value), start_s: 0})});
-};
-$('#clearBtn').onclick = () => injectRaw('normal');
-async function injectRaw(key){
-  await fetch('/api/inject', {method:'POST',
-    headers:{'Content-Type':'application/json'},
-    body: JSON.stringify({key})});
-}
-async function resetSim(body){
-  await fetch('/api/reset', {method:'POST',
-    headers:{'Content-Type':'application/json'},
-    body: JSON.stringify(body)});
-}
+$('#injectBtn').onclick = () => command('/api/inject',
+  {key:$('#faultSel').value, severity:Number($('#sev').value), start_s:0}, '已注入故障');
+$('#clearBtn').onclick = () => command('/api/inject', {key:'normal'}, '已清除故障');
 
 // ---------------------------------------------------------------- 渲染
-function renderState(s){
-  state = s;
-  $('#simT').textContent = fmt(s.t, 1);
+function renderControls(s){
   $('#tagSpeed').textContent = s.paused ? '已暂停' : s.speed + 'x';
   $('#tagSpeed').className = 'tag' + (s.paused ? ' warn' : ' live');
+  $('#pauseBtn').textContent = s.paused ? '继续' : '暂停';
+  $('#pauseBtn').classList.toggle('on', !!s.paused);
+  document.querySelectorAll('#speedSeg button[data-speed]').forEach(b => {
+    b.classList.toggle('on', Number(b.dataset.speed) === s.speed);
+  });
+}
+
+function renderState(s){
+  state = s;
+  renderControls(s);
+  updateFrameStatus();
+  $('#simT').textContent = fmt(s.t, 1);
   $('#posture').textContent = s.posture_label || s.posture;
+  document.querySelectorAll('#postureBtns button').forEach(b => {
+    b.classList.toggle('on', b.dataset.posture === s.posture);
+  });
 
   const f = s.fault || {};
   const fn = $('#faultName');
@@ -437,12 +481,6 @@ function renderState(s){
   const fell = $('#fell');
   fell.textContent = s.fell ? '是' : '否';
   fell.className = s.fell ? 'bad' : 'ok';
-
-  $('#pauseBtn').textContent = s.paused ? '继续' : '暂停';
-  $('#pauseBtn').classList.toggle('on', !!s.paused);
-  document.querySelectorAll('#speedSeg button[data-speed]').forEach(b => {
-    b.classList.toggle('on', !s.paused && Number(b.dataset.speed) === s.speed);
-  });
 
   // 数据面：被拒的条数必须显示。限流/解析失败会让"候选变少"
   // 看起来像"没有故障"——那是演示里最容易讲错的一句。
@@ -609,63 +647,114 @@ function renderCandidates(d){
 // ---------------------------------------------------------------- 画面
 // 按视口要尺寸：固定 1100×760 在 1920 宽的屏上被放大 1.75 倍，狗会发虚。
 // 上限 1280×800 是 rig.py 的离屏 framebuffer（OFFSCREEN_W/H），再要也没用。
-let frameBusy = false;
 const MAX_W = 1280, MAX_H = 800;   // = rig.py 的 OFFSCREEN_W/H
 function frameSize(){
   const dpr = Math.min(window.devicePixelRatio || 1, 2);
   // 等比缩到上限以内：两个方向独立截断会把 16:9 拧成 16:10，
   // cover 再多裁一刀，狗的取景就变了。
-  let w = innerWidth * dpr, h = innerHeight * dpr;
+  const stage = $('#stage');
+  let w = stage.clientWidth * dpr, h = stage.clientHeight * dpr;
+  if (window.matchMedia('(max-width:1180px),(max-height:500px)').matches) {
+    // 小窗按完整离屏宽高比请求，避免将运动中的四肢裁掉。
+    w = Math.min(w, h * MAX_W / MAX_H);
+    h = w * MAX_H / MAX_W;
+  }
   if (w > MAX_W) { h = h * MAX_W / w; w = MAX_W; }
   if (h > MAX_H) { w = w * MAX_H / h; h = MAX_H; }
-  w = Math.max(64, Math.round(w / 10) * 10);
-  h = Math.max(48, Math.round(h / 10) * 10);
+  w = Math.max(160, Math.round(w / 10) * 10);
+  h = Math.max(100, Math.round(h / 10) * 10);
   return `width=${w}&height=${h}`;
 }
+let frameReadFailed = false;
+function frameIssue(){
+  const f = state?.frame;
+  if (!f) return '';
+  if (f.error) {
+    const cause = f.error.includes('MemoryError') ? '内存不足' : '画面渲染失败';
+    return cause + (f.hz > 0 ? '，正在自动重试…' : '，请重启仿真器');
+  }
+  if (f.hz === 0) return '画面渲染已关闭';
+  if (!state.paused && f.bytes && state.t - f.t > Math.max(3, 3 * state.speed / f.hz)) {
+    return '画面已过期，等待新帧…';
+  }
+  return '';
+}
+function updateFrameStatus(){
+  const issue = frameIssue() || (frameReadFailed ? '画面读取失败，正在重试…' : '');
+  $('#frameNote').textContent = issue;
+  const img = $('#frame');
+  if ((issue || state?.running === false) && img.dataset.url) {
+    URL.revokeObjectURL(img.dataset.url);
+    img.removeAttribute('src');
+    delete img.dataset.url;
+  }
+  img.classList.toggle('hide', !img.dataset.url);
+}
 async function tickFrame(){
-  if (frameBusy) return;
-  frameBusy = true;
-  try{
-    const r = await fetch('/api/frame.jpg?' + frameSize(), {cache:'no-store'});
-    if (r.ok){
-      const img = $('#frame');
-      const url = URL.createObjectURL(await r.blob());
-      const old = img.dataset.url;
-      img.src = url;
-      img.dataset.url = url;
-      if (old) URL.revokeObjectURL(old);
-      img.classList.remove('hide');
-    } else if (r.status === 503){
-      // 渲染不可用（无 GL）：只隐藏画面，遥控/遥测照旧——
-      // 不能让"看不到 3D"连带把整个演示搞停。
-      $('#frame').classList.add('hide');
-    }
-  }catch(e){}
-  finally{ frameBusy = false; }
+  if (frameIssue() || state?.running === false) return;
+  const img = $('#frame');
+  const blob = await request('/api/frame.jpg?' + frameSize(), null, true);
+  const url = URL.createObjectURL(blob);
+  const old = img.dataset.url;
+  img.src = url;
+  img.dataset.url = url;
+  if (old) URL.revokeObjectURL(old);
+  frameReadFailed = false;
+  updateFrameStatus();
 }
 
 // ---------------------------------------------------------------- 轮询
+let reading = false;
 async function tickState(){
-  try{ renderState(await (await fetch('/api/state')).json()); }catch(e){}
-}
-async function tickTelemetry(){
-  try{ renderTelemetry(await (await fetch('/api/telemetry?n=200')).json()); }
-  catch(e){}
-}
-async function tickCandidates(){
-  try{ renderCandidates(await (await fetch('/api/candidates')).json()); }
-  catch(e){}
+  if (reading || pending) return;
+  reading = true;
+  const version = generation;
+  try{
+    const s = await request('/api/state');
+    if (version !== generation) return;
+    if (typeof s.paused !== 'boolean') throw new Error('状态无效');
+    renderState(s);
+    $('#linkNote').textContent = s.running === false ? '仿真已停止，请重启服务' : '';
+  }catch(e){
+    if (version === generation) {
+      state = null;
+      $('#linkNote').textContent = '状态连接中断，正在重试…';
+    }
+  }finally{
+    reading = false;
+    updateButtons();
+    // 旧请求晚于控制回执返回时，不得把已暂停等状态覆盖回去。
+    if (version !== generation && !pending) tickState();
+  }
 }
 
-(async () => {
-  await loadFaults();
-  tickState(); tickTelemetry(); tickCandidates(); tickFrame();
-  setInterval(tickState, 500);
-  setInterval(tickTelemetry, 300);
-  setInterval(tickCandidates, 1000);
-  // 画面 5fps：足够看出姿态与故障，又不至于把 CPU 吃满影响仿真本身。
-  setInterval(tickFrame, 200);
-})();
+// 每类请求只允许一个在途。故障列表暂时不可用时仍须能暂停、调速和查看状态。
+async function initCatalog(){
+  try{ await loadFaults(); }
+  catch(e){
+    $('#catalogNote').textContent = '故障与姿态列表加载失败，正在重试…';
+    setTimeout(initCatalog, 3000);
+  }
+}
+
+async function poll(task, delay, failed){
+  let next = delay;
+  try{ await task(); }
+  catch(e){
+    if (failed) failed();
+    next = 1500;
+  }
+  setTimeout(() => poll(task, delay, failed), next);
+}
+tickState();
+setInterval(tickState, 500);
+initCatalog();
+poll(async () => renderTelemetry(await request('/api/telemetry?n=200')), 300);
+poll(async () => renderCandidates(await request('/api/candidates')), 1000);
+poll(tickFrame, 200, () => {
+  frameReadFailed = true;
+  updateFrameStatus();
+});
 </script>
 </body>
 </html>

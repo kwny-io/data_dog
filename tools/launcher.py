@@ -6,6 +6,7 @@ import argparse
 import json
 import math
 import os
+import re
 import shutil
 import socket
 import sqlite3
@@ -26,6 +27,11 @@ PORTS = {"web": 3000, "api": 8000, "sim": 8099}
 PAGE = Path(__file__).with_name("launcher.html")
 LOGS = ROOT / ".dev-logs"
 IDENTITY = b"data_dog.local.launcher.v1"
+WEB_DIST = ".next-launch"
+_CHUNK = re.compile(
+    rb'<script\b[^>]*?\ssrc=["\'](/_next/static/chunks/'
+    rb'(webpack|main-app|app/layout|app/(?:login/)?page)(?:-[a-f0-9]+)?\.js)(?:\?[^"\']*)?["\']'
+)
 
 
 def fetch(port: int, path: str, timeout: float = 3) -> tuple[int, bytes]:
@@ -50,6 +56,59 @@ def available(port: int) -> bool:
             return False
 
 
+def production_web_ready(web: Path) -> bool:
+    """Only reuse a completed local build. Never share the active developer cache."""
+    dist = web / WEB_DIST
+    try:
+        marker = dist / "BUILD_ID"
+        if not marker.read_text(encoding="utf8").strip():
+            return False
+        config = json.loads((dist / "required-server-files.json").read_bytes())["config"]
+        if config.get("distDir") != WEB_DIST or config.get("output") in {"standalone", "export"}:
+            return False
+        if not (dist / "server/app/page.js").is_file() or not (dist / "routes-manifest.json").is_file():
+            return False
+        if not any((dist / "static/chunks").glob("main-app-*.js")):
+            return False
+        built = marker.stat().st_mtime_ns
+        for path in web.iterdir():
+            if path.name in {"app", "components", "lib", "public", "devmock"}:
+                # Include directories to detect a removed or renamed source.
+                if path.stat().st_mtime_ns > built or any(
+                    p.stat().st_mtime_ns > built for p in path.rglob("*")
+                ):
+                    return False
+            elif path.name != "next-env.d.ts" and (
+                path.suffix in {".ts", ".tsx", ".js", ".mjs", ".json"} or path.name.startswith(".env")
+            ) and path.stat().st_mtime_ns > built:
+                return False
+        return True
+    except (OSError, ValueError, TypeError, AttributeError, KeyError):
+        return False
+
+
+def web_scripts_ready(port: int, html: bytes) -> bool:
+    """A 200 HTML shell without a usable Next client cannot handle clicks."""
+    scripts = {name: path for path, name in _CHUNK.findall(html)}
+    if b"main-app" not in scripts:
+        return False
+    for path in scripts.values():
+        # Never follow redirects or request arbitrary URLs from the HTML.
+        conn = HTTPConnection(HOST, port, timeout=1.5)
+        try:
+            conn.request("HEAD", path.decode("ascii"))
+            response = conn.getresponse()
+            if response.status != 200 or response.headers.get_content_type() not in {
+                "application/javascript", "text/javascript",
+            } or response.getheader("Content-Length") == "0":
+                return False
+        except (OSError, HTTPException):
+            return False
+        finally:
+            conn.close()
+    return True
+
+
 def probe(key: str) -> str:
     port = PORTS[key]
     if available(port):
@@ -61,7 +120,7 @@ def probe(key: str) -> str:
                 # Login middleware can protect the homepage. Never follow an arbitrary Location.
                 code, body = fetch(port, "/login", timeout=6)
             if code == 200 and b"/_next/" in body and "遥测故障调查台".encode() in body:
-                return "ready"
+                return "ready" if web_scripts_ready(port, body) else "assets"
         elif key == "api":
             code, body = fetch(port, "/healthz")
             if code == 200 and json.loads(body).get("service") == "data-dog":
@@ -77,6 +136,24 @@ def probe(key: str) -> str:
                 and isinstance(data, dict)
                 and {"data_plane", "frame", "postures"} <= data.keys()
             ):
+                if data.get("running") is not True:
+                    return "stopped"
+                try:
+                    code, body = fetch(port, "/api/faults")
+                    catalog = json.loads(body)
+                    if code != 200 or not all(
+                        isinstance(catalog.get(k), list) and catalog[k] for k in ("faults", "postures")
+                    ):
+                        return "catalog"
+                except (OSError, HTTPException, ValueError, AttributeError):
+                    return "catalog"
+                # A live simulation can have a frozen last frame after the renderer
+                # ran out of memory. Keep the controls accessible for recovery.
+                frame = data["frame"]
+                if not isinstance(frame, dict):
+                    return "render"
+                if frame.get("error"):
+                    return "memory" if "MemoryError" in str(frame["error"]) else "render"
                 return "ready"
     except (OSError, HTTPException, ValueError, AttributeError):
         pass
@@ -135,7 +212,14 @@ def spawn(key: str) -> subprocess.Popen:
         )
         if env.get("DD_API_KEY"):
             env["DD_WEB_API_KEY"] = env["DD_API_KEY"]
-        command = [node, str(next_cli), "dev", "-H", HOST, "-p", str(PORTS[key])]
+        if production_web_ready(cwd):
+            env["NEXT_DIST_DIR"] = WEB_DIST
+            mode = "start"
+        else:
+            # Even an inherited override must not let next dev overwrite a production build.
+            env.pop("NEXT_DIST_DIR", None)
+            mode = "dev"
+        command = [node, str(next_cli), mode, "-H", HOST, "-p", str(PORTS[key])]
     else:
         raise ValueError(key)
     LOGS.mkdir(exist_ok=True)
@@ -167,7 +251,7 @@ class Service:
             state = probe(self.key)
             if state == "off" and self.error:
                 state = "failed"
-            elif state == "ready":
+            elif state in {"ready", "render", "memory"}:
                 self.error = ""
             detail = self.error if state == "failed" else ""
             if self.child is not None:
@@ -175,9 +259,9 @@ class Service:
                     if state == "off" and self.child.returncode:
                         state = "failed"
                         detail = f"进程退出，详见 .dev-logs/launcher-{self.key}.log"
-                    elif state == "ready":
+                    elif state in {"ready", "render", "memory"}:
                         self.child = None
-                elif state != "ready":
+                elif state in {"off", "busy", "unready", "failed"}:
                     state = "starting" if time.monotonic() - self.started < 150 else "slow"
             if start and state in {"off", "failed"}:
                 try:
@@ -399,6 +483,7 @@ def environment(services) -> dict:
 
     for name, key, state in (("后端 API", "api", api), ("前端控制台", "web", web)):
         note = {"ready": "已就绪", "starting": "启动中", "off": "端口空闲",
+                "assets": "前端交互脚本不可用，请核对构建和日志",
                 "failed": "可重试", "unready": "依赖未就绪"}.get(state, "请核对端口占用或超时")
         add(f"{name} · {PORTS[key]}", state in {"off", "ready", "starting", "failed"}, note)
     if api != "ready":
@@ -454,7 +539,7 @@ class WorkspaceStartup:
                 service = self.services[key]
                 end = time.monotonic() + 150
                 state = service.check(start=True)["state"]
-                while state in {"starting", "unready"} and time.monotonic() < end:
+                while state in {"starting", "unready", "assets"} and time.monotonic() < end:
                     time.sleep(1.5)
                     state = service.check()["state"]
                 if state != "ready":
