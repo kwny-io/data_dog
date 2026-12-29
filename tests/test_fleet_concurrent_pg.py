@@ -1,4 +1,5 @@
 """Offline checks for the disposable PG runner and the live telemetry schedule."""
+import importlib.util
 import json
 import os
 from contextlib import contextmanager
@@ -11,10 +12,13 @@ from sqlalchemy.engine import make_url
 
 @pytest.fixture
 def tool(monkeypatch):
-    monkeypatch.syspath_prepend(str(Path(__file__).resolve().parents[1]))
-    from tools import fleet_concurrent_pg
-
-    return fleet_concurrent_pg
+    # Full collection can also expose src/data_dog/tools as a top-level package.
+    path = Path(__file__).resolve().parents[1] / "tools" / "fleet_concurrent_pg.py"
+    monkeypatch.syspath_prepend(str(path.parent))
+    spec = importlib.util.spec_from_file_location("pg_concurrent_probe", path)
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
 
 
 def test_only_generated_app_credentials_and_loopback_are_used(tool, tmp_path, monkeypatch):
