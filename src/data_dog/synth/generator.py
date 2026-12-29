@@ -216,7 +216,7 @@ def generate_sample(
             t_sec = t * dt
             # 基础负载 + 平滑随机波动
             noise = rng.normal(0, 0.3)
-            T_load = base + 0.5 * np.sin(t_sec / 5.0) + noise
+            T_load = float(base + 0.5 * np.sin(t_sec / 5.0) + noise)
 
             # 故障注入（仅作用在 config.fault_component 对应关节）
             is_fault_joint = (config.fault_component == "" or
