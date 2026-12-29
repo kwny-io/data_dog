@@ -22,11 +22,13 @@ def tool(monkeypatch):
 
 
 def test_only_generated_app_credentials_and_loopback_are_used(tool, tmp_path, monkeypatch):
+    monkeypatch.setenv("UNRELATED_EMPTY_SETTING", "")
     for key in ("DD_DATABASE_URL", "DD_TEST_PG_URL", "PGHOSTADDR", "PGSERVICE", "PGPASSWORD"):
         monkeypatch.setenv(key, "site-secret")
     drill = tool.pg.Drill(tmp_path, tmp_path)
     drill.env["PGPORT"] = "12345"
     with tool._local_only(drill, 60) as url:
+        assert os.environ["UNRELATED_EMPTY_SETTING"] == ""
         assert "site-secret" not in os.environ.values()
         assert os.environ["DD_DATABASE_URL"] == url
         assert os.environ["PYTHON_DOTENV_DISABLED"] == "1"
@@ -36,6 +38,7 @@ def test_only_generated_app_credentials_and_loopback_are_used(tool, tmp_path, mo
         assert target.database == "pilot" and target.username == tool.pg.APP
         assert target.password == drill.passwords[tool.pg.APP]
     assert os.environ["DD_DATABASE_URL"] == os.environ["PGHOSTADDR"] == "site-secret"
+    assert os.environ["UNRELATED_EMPTY_SETTING"] == ""
 
 
 def test_refuses_a_cached_engine_before_opening_a_session(tool, monkeypatch):

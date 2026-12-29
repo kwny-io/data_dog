@@ -24,10 +24,18 @@ else:
 @contextmanager
 def _local_only(drill: pg.Drill, seconds: int):
     """Drop libpq overrides such as PGHOSTADDR/PGSERVICE before the first application import."""
-    saved = os.environ.copy()
+    # Never rebuild the entire process environment. On Windows reassigning an
+    # inherited empty variable deletes it for child processes (e.g. Git config).
+    # _sandbox owns DD_* and DATA_DOG_*; only the client and local paths need
+    # isolation here. The server and migrations use Drill's private environment.
+    local = {"HOME", "TEMP", "TMP", "TMPDIR", "PYTHON_DOTENV_DISABLED"}
+    overrides = {k: v for k, v in drill.env.items() if k.startswith("PG") or k in local}
+    keys = {k for k in os.environ if k.upper().startswith("PG")} | overrides.keys()
+    saved = {k: os.environ[k] for k in keys if k in os.environ}
     try:
-        os.environ.clear()
-        os.environ.update(drill.env)
+        for key in keys - overrides.keys():
+            del os.environ[key]
+        os.environ.update(overrides)
         with load.stress._sandbox(drill.temp, max(60_000, seconds * load._BATCH)):
             port = drill.env["PGPORT"]
             password = drill.passwords[pg.APP]
@@ -35,7 +43,8 @@ def _local_only(drill: pg.Drill, seconds: int):
             os.environ["DD_DATABASE_URL"] = url
             yield url
     finally:
-        os.environ.clear()
+        for key in keys - saved.keys():
+            os.environ.pop(key, None)
         os.environ.update(saved)
 
 
