@@ -1,0 +1,34 @@
+name: Pilot smoke
+on:
+  workflow_dispatch:
+  push:
+    branches: [main, "verify/ready-*"]
+    paths:
+      - ".github/workflows/pilot-smoke.yml"
+      - "scripts/pilot_stack_smoke.sh"
+      - "compose.pilot.yaml"
+      - "deploy/**"
+      - "Dockerfile"
+      - "requirements.txt"
+      - "pyproject.toml"
+      - "src/**"
+      - "alembic/**"
+      - "web/**"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: pilot-smoke-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  isolated-pilot:
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: 在独立临时卷验证 HTTPS、权限、数据库中断与冷重启
+        run: bash scripts/pilot_stack_smoke.sh

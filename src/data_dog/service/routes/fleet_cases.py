@@ -31,8 +31,10 @@ def _verified(order: WorkOrderRow) -> dict[str, Any] | None:
     if not steps or steps[-1].get("action") != "pass":
         return None
     # A returned repair is not evidence of a successful intervention.
-    last = next((e for e in reversed(steps[:-1])
-                 if e.get("action") in ("repair", "return", "pass")), {})
+    last: dict[str, Any] = next(
+        (e for e in reversed(steps[:-1]) if e.get("action") in ("repair", "return", "pass")),
+        {},
+    )
     repair, review = last.get("note"), steps[-1].get("note")
     if last.get("action") != "repair" or not all(
             isinstance(n, str) and n.strip() for n in (repair, review)):
