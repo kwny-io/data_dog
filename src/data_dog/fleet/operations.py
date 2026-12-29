@@ -10,7 +10,7 @@ from typing import Any, Literal
 
 from fastapi import HTTPException
 from pydantic import BaseModel, ConfigDict, Field
-from sqlalchemy import or_
+from sqlalchemy import or_, tuple_
 from sqlalchemy.orm import Session
 
 from ..data_plane.candidate import _parse_time
@@ -96,14 +96,21 @@ def heartbeat(s: Session, tenant: str, node: str, details: dict[str, Any]) -> No
     s.merge(FleetNode(tenant_id=tenant, node_id=node, heartbeat=time.time(), details=details))
 
 
-def _utc(value: Any) -> str:
-    dt = _parse_time(value)
-    if not isinstance(value, str) or len(value) > 40 or not dt:
+def _utc(value: Any, stamps: dict[str, str] | None = None) -> str:
+    if not isinstance(value, str) or len(value) > 40:
         raise HTTPException(422, "请填写有效的 ISO 采样时间")
-    return dt.astimezone(timezone.utc).isoformat(timespec="microseconds")
+    if stamps is not None and value in stamps:
+        return stamps[value]
+    dt = _parse_time(value)
+    if not dt:
+        raise HTTPException(422, "请填写有效的 ISO 采样时间")
+    stamp = dt.astimezone(timezone.utc).isoformat(timespec="microseconds")
+    if stamps is not None:
+        stamps[value] = stamp
+    return stamp
 
 
-def _validate(row: FleetDevice, raw: dict[str, Any]) -> dict[str, float]:
+def _validate(row: FleetDevice, raw: dict[str, Any], stamps: dict[str, str]) -> dict[str, float]:
     if (raw.get("device_sn") not in (None, "", row.serial, row.device_id)
             or raw.get("firmware") != row.config["firmware"]
             or raw.get("vendor") != "unitree" or raw.get("model") != "go2"
@@ -117,8 +124,8 @@ def _validate(row: FleetDevice, raw: dict[str, Any]) -> dict[str, float]:
             or not isinstance(raw.get("payload_inline"), str) or raw.get("payload_ref")
             or len(raw["payload_inline"].encode()) > 65536):
         raise HTTPException(422, "事件字段缺失或时间无效，只接受内联 JSON")
-    _utc(raw.get("occurred_at"))
-    _utc(raw.get("received_at"))
+    _utc(raw.get("occurred_at"), stamps)
+    _utc(raw.get("received_at"), stamps)
     try:
         payload = json.loads(raw["payload_inline"])
     except ValueError as exc:
@@ -174,7 +181,10 @@ def ingest(s: Session, tenant: str, key: str, events: list[dict[str, Any]], *,
         raise HTTPException(409, "采集租约已失效")
     if not 1 <= len(events) <= 400:
         raise HTTPException(422, "单批允许 1 至 400 条记录")
-    values = {e.get("event_id"): _validate(row, e) for e in events}
+    # A single frame shares its timestamps across joints. Keep conversions local
+    # to this bounded batch; the device and detector state still come from SQL.
+    stamps: dict[str, str] = {}
+    values = {e.get("event_id"): _validate(row, e, stamps) for e in events}
     if len(values) != len(events):
         raise HTTPException(422, "同批事件编号不能重复")
     # Duplicate frame retries must not increase the detector's sample_count.
@@ -188,18 +198,25 @@ def ingest(s: Session, tenant: str, key: str, events: list[dict[str, Any]], *,
     plane = _state.new_plane()
     if plane is None:
         raise HTTPException(503, "算子绑定不可用")
-    fresh.sort(key=lambda e: _utc(e["occurred_at"]))
+    fresh.sort(key=lambda e: stamps[e["occurred_at"]])
     # Restore the preceding event-time window when crossing HTTP batches or moving nodes.
-    first = _utc(fresh[0]["occurred_at"])
+    first = stamps[fresh[0]["occurred_at"]]
     previous = (s.query(t.component_ref, t.occurred_at, t.metrics)
                 .filter(t.tenant_id == tenant, t.device_sn == key, t.occurred_at < first)
                 .order_by(t.occurred_at.desc(), t.event_id.desc()).limit(360).all())
+    last_stamp: str | None = None
+    epoch: float | None = None
     for component, stamp, metrics in reversed(previous):
-        dt = _parse_time(stamp)
-        if dt and metrics.get("_fleet_revision", row.revision) == row.revision and (
-            replayed or not metrics.get("_fleet_replayed")
+        if metrics.get("_fleet_revision", row.revision) != row.revision or (
+            not replayed and metrics.get("_fleet_replayed")
         ):
-            plane.window.push(f"{key}|{component}", metrics, occurred_at_s=dt.timestamp(),
+            continue
+        if stamp != last_stamp:
+            last_stamp = stamp
+            dt = _parse_time(stamp)
+            epoch = dt.timestamp() if dt else None
+        if epoch is not None:
+            plane.window.push(f"{key}|{component}", metrics, occurred_at_s=epoch,
                               sequence=metrics.get("_fleet_sequence"))
     result = plane.process_batch(fresh, auth)
     if len(result.normalized) != len(fresh):
@@ -211,7 +228,7 @@ def ingest(s: Session, tenant: str, key: str, events: list[dict[str, Any]], *,
         event.metrics["_fleet_sequence"] = raw["sequence"]
         event.metrics["_fleet_revision"] = row.revision
         event.metrics["_fleet_replayed"] = int(replayed)
-        event.occurred_at = _utc(event.occurred_at)
+        event.occurred_at = _utc(event.occurred_at, stamps)
         event.event_id = ids[event.event_id]
     # Compare-and-swap at write time: an expired or reconfigured worker cannot commit.
     fence = s.query(FleetDevice).filter_by(tenant_id=tenant, device_id=key,
@@ -250,9 +267,9 @@ def history(s: Session, tenant: str, key: str, limit: int, before: str = "",
                 raise ValueError
         except (ValueError, TypeError) as exc:
             raise HTTPException(422, "翻页标识无效") from exc
-        q = q.filter(or_(t.occurred_at < stamp,
-                         (t.occurred_at == stamp) & (t.event_id < eid),
-                         (t.occurred_at == stamp) & (t.event_id == eid) & (t.created_day < day)))
+        # A row comparison exposes the seek boundary to the composite indexes.
+        q = q.filter(tuple_(t.occurred_at, t.event_id, t.created_day) < (stamp, eid, day))
     rows = q.add_columns(t.created_day).order_by(t.occurred_at.desc(), t.event_id.desc(),
                                                 t.created_day.desc()).limit(limit)
-    return [dict(r._mapping) for r in rows][::-1]
+    return [dict(event_id=eid, occurred_at=stamp, component_ref=part, metrics=metrics,
+                 created_day=day) for eid, stamp, part, metrics, day in reversed(rows.all())]

@@ -163,11 +163,12 @@ class DataPlane:
         if detector is not None:
             # 窗口上下文真的传下去：趋势/均值/计数/丢包率类判据从此可执行
             # （以前算完 WindowFeature 就丢，这些判据形同虚设）。
+            series, times = self.window.series_and_times(key)
             hits = detector.detect(
                 metrics,
-                series=self.window.series(key),
+                series=series,
                 samples=self.window.sample_count(key),
-                times=self.window.times(key),
+                times=times,
                 baseline=baseline,
                 packets=self.window.packet_coverage(key),
             )

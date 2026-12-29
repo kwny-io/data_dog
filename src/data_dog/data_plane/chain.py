@@ -13,6 +13,7 @@
 from __future__ import annotations
 
 from dataclasses import dataclass, field
+from math import isfinite
 from typing import Any
 
 from ..operator_factory.dsl import packet_coverage_of
@@ -217,9 +218,7 @@ def _as_finite(value: Any) -> float | None:
     if isinstance(value, bool) or not isinstance(value, (int, float)):
         return None
     x = float(value)
-    if x != x or x in (float("inf"), float("-inf")):
-        return None
-    return x
+    return x if isfinite(x) else None
 
 
 # ---------------------------------------------------------------- Window
@@ -277,7 +276,9 @@ class WindowBuffer:
         buf = self._samples.setdefault(key, [])
         entry = (t, seq, clean)
         # 有序插入：找到第一个 (t, seq) 更大的位置（乱序事件插入到正确位置）。
-        lo, hi = 0, len(buf)
+        # 恢复窗口与有序上报通常都在末尾追加。同一时间按自增 seq 排在已有样本之后。
+        hi = len(buf)
+        lo = hi if buf and t >= buf[-1][0] else 0
         while lo < hi:
             mid = (lo + hi) // 2
             if (buf[mid][0], buf[mid][1]) <= (t, seq):
@@ -319,12 +320,22 @@ class WindowBuffer:
         （丢包/解析不出）。DSL 的 window.mean 等仍是"有效点上的聚合"——
         与本方法一致，不会把缺失当 0（那会把丢包伪装成"电流为零"）。
         """
-        buf = self._samples.get(key, [])
-        out: dict[str, list[float]] = {}
-        for _t, _seq, metrics in buf:
-            for k, v in metrics.items():
-                out.setdefault(k, []).append(v)
-        return out
+        return self.series_and_times(key)[0]
+
+    def series_and_times(
+        self, key: str
+    ) -> tuple[dict[str, list[float]], dict[str, list[float]]]:
+        """一次遍历生成每个有效值和它的事件时间，缺失字段不产生时间点。"""
+        values: dict[str, list[float]] = {}
+        times: dict[str, list[float]] = {}
+        for stamp, _seq, metrics in self._samples.get(key, []):
+            for field_name, value in metrics.items():
+                if field_name not in values:
+                    values[field_name] = []
+                    times[field_name] = []
+                values[field_name].append(value)
+                times[field_name].append(stamp)
+        return values, times
 
     def sample_count(self, key: str) -> int:
         """该窗口收到的样本条数（与字段无关），用于算"某字段的有效率"。"""
@@ -342,11 +353,7 @@ class WindowBuffer:
 
         有了它，`window.slope` 才是"字段单位/秒"，不随采样率变形。
         """
-        out: dict[str, list[float]] = {}
-        for t, _seq, metrics in self._samples.get(key, []):
-            for k in metrics:
-                out.setdefault(k, []).append(t)
-        return out
+        return self.series_and_times(key)[1]
 
 
 def window_quality(series: dict[str, list[float]], samples: int,

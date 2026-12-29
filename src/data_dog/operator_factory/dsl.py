@@ -594,6 +594,11 @@ class Evaluator:
     # -- 求值（自建 AST 解释器：不触碰任何动态代码执行原语）--
     def eval_node(self, node: Any) -> Any:
         self._tick()
+        # 在线检测中比较、逻辑运算与窗口调用占绝大多数节点。
+        if isinstance(node, Binary):
+            return self._eval_binary(node)
+        if isinstance(node, Call):
+            return self._eval_call(node)
         if isinstance(node, Num):
             return node.value
         if isinstance(node, Str):
@@ -607,10 +612,6 @@ class Evaluator:
             if node.op == "not":
                 return not bool(v)
             return -_as_number(v)
-        if isinstance(node, Binary):
-            return self._eval_binary(node)
-        if isinstance(node, Call):
-            return self._eval_call(node)
         raise DSLError(f"未知 AST 节点: {type(node).__name__}")
 
     def _eval_binary(self, node: Binary) -> Any:
@@ -663,14 +664,14 @@ class Evaluator:
             has = self.fields.get(ref.name) is not None
             return has if name == "present" else (not has)
         if name.startswith("window."):
-            func = name.split(".", 1)[1]
+            func = name[len("window."):]
             if func not in WINDOW_FUNCS and func not in WINDOW_META_FUNCS:
                 raise DSLError(f"未知窗口函数 {func!r}")
             self._tick()  # 单个大聚合调用前再查一次，防超长窗口拖死
             if func in WINDOW_META_FUNCS:
                 return self.window.meta(func)
             fld = node.args[0].name
-            extra = tuple(self.eval_node(a) for a in node.args[1:])
+            extra = tuple(self.eval_node(a) for a in node.args[1:]) if len(node.args) > 1 else ()
             return self.window.agg(func, fld, extra)
 
         args = [self.eval_node(a) for a in node.args]

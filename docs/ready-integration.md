@@ -11,7 +11,7 @@
 
 ## 持续写入和并发读取
 
-在项目根目录用已安装项目与测试依赖的 Python 运行。工具在临时 SQLite 工作目录内启动，结束后自动清理。使用本机时间表施加负载，主机休眠、其他编译或压测都会影响结果。
+在项目根目录用已安装项目与测试依赖的 Python 运行。下列命令在临时 SQLite 工作目录内启动，结束后自动清理。使用本机时间表施加负载，主机休眠、其他编译或压测都会影响结果。
 
 ```powershell
 python tools/fleet_soak.py --seconds 1800 --realtime --json
@@ -33,5 +33,20 @@ python tools/fleet_concurrent.py --devices 10 --seconds 60 --readers 2
 | `late_batches`、`max_lag_seconds` | 超过下一秒截止时间的首发批次数及最大超期秒数 |
 
 退出码为 0 表示完整性和读取检查通过且所有首发批次都在一秒内完成。即使最终行数一致，出现迟到批次也返回非零。遇到异常时输出异常类型，不输出原始连接信息。
+
+### PostgreSQL 16 多机仿真
+
+按[数据库演练](ready-deploy.md)准备 PostgreSQL 16 工具和 Python 的 `postgres` 可选依赖。每次命令独立初始化仅监听回环地址的临时集群，用迁移账号升级到当前版本。测量前确认业务角色 `pilot_app` 受设备和遥测表的行级安全策略约束。结束后关闭集群并清理目录。命令只接受本机工具路径和仿真参数，不读取现有数据库连接串。
+
+```powershell
+$pgBin = "C:\Program Files\PostgreSQL\16\bin"
+python tools/fleet_concurrent_pg.py --pg-bin $pgBin --devices 3
+python tools/fleet_concurrent_pg.py --pg-bin $pgBin --devices 3 --live-clock
+python tools/fleet_concurrent_pg.py --pg-bin $pgBin --devices 10 --live-clock
+```
+
+`--devices` 可选 1、3、10 台，默认 3 台。默认每台写 60 秒，同时有 2 个读线程，可用 `--seconds` 和 `--readers` 调整。逐条运行，每条单独记录 JSON 输出和退出码。压测共用 SQLite 工具的批次、查询和重发规则，另核对租户全部遥测的唯一事件数 `unique`、总行数和预期数。临时库只承载业务数据，限流和候选合并使用单进程内存状态与仿真突发额度。
+
+默认模式沿用 2026-01-01 UTC 的固定采样时间，便于比较历史写入。实时模式 `--live-clock` 从启动前一个完整 UTC 秒开始，每秒按计划推进 5 帧，发生积压时也不改写采样时间。结束时逐台检查 12 个关节是否都达到计划末帧的序号和时间，监控数据必须新鲜，且未发生迟到归档或回放。`live_devices` 是满足条件的设备数，少于指定台数时 `snapshots_ok=false` 且退出码非零。比较优化前后结果时应使用同一模式。
 
 一秒是这套演练的批次预算。短时结果只用于发现瓶颈。实际接入前还应按目标环境验证 PostgreSQL 并发写入、长时 CPU 与磁盘增长、物理断线、通知链路及真实故障样本。

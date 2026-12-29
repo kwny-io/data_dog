@@ -560,19 +560,26 @@ def set_alert_state(session: Session, *, tenant_id: str, event_id: str,
 
 def save_fleet_telemetry(session: Session, events: list[Any], *, tenant_id: str) -> int:
     """Batch a validated collector request without changing non-fleet storage paths."""
-    if len(events) < 2 or session.get_bind().dialect.name != "sqlite":
+    if len(events) < 2:
         return save_telemetry(session, events, tenant_id=tenant_id)
-    # Already under the device write lock. Reuse the same conflict/update columns
-    # and execute one SQL template for the entire frame instead of compiling per motor.
-    stmt = _upsert_stmt(M.TelemetryEventRow, "sqlite")
-    now = M._now()
-    day = M.day_of(now)
+    dialect = session.get_bind().dialect.name
+    stmt = _upsert_stmt(M.TelemetryEventRow, dialect)
+    if stmt is None:
+        return save_telemetry(session, events, tenant_id=tenant_id)
+    # Keep SQLite's shared timestamp and PostgreSQL's per-event day buckets.
+    batch_time = M._now() if dialect == "sqlite" else None
     rows = []
     for event in events:
         data = _as_dict(event)
+        now = batch_time if batch_time is not None else M._now()
         rows.append(dict(_telemetry_values(data), event_id=data["event_id"],
-                         tenant_id=tenant_id, created_at=now, created_day=day))
-    session.connection().execute(stmt, rows)
+                         tenant_id=tenant_id, created_at=now, created_day=M.day_of(now)))
+    # A parameter list compiles the UPSERT once and lets psycopg pipeline the
+    # operations. Preserve Session autoflush and never retry a failed transaction.
+    if dialect == "postgresql":
+        session.execute(stmt, rows)
+    else:
+        session.connection().execute(stmt, rows)
     return len(rows)
 
 
